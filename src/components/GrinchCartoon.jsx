@@ -143,13 +143,13 @@ export function GrinchCartoon({
   const isDefeated = mood === 'defeated' && !isSpeaking && g < 0.1;
 
   // Dynamic facial mechanics anchored to the 3/4 smug silhouette
-  const jawDrop = mouthOpen * 34;
+  const jawDrop = mouthOpen * 19; // keep mouth neatly tucked inside chin (never over ruff!)
   const cheekLift = g * 10 + mouthOpen * 2.5;
   const grinRightX = 326 + g * 18;
   const grinRightY = 266 - g * 28;
   const grinLeftX = 160 - g * 10;
   const grinLeftY = 278 - g * 14;
-  const chinPointY = 368 + g * 6 + jawDrop * 0.35;
+  const chinPointY = 368 + g * 6 + jawDrop * 0.2;
 
   // Eyelid squint & blink
   const squintDrop = isBlinking ? 26 : isDefeated ? 9 : g * 6 + (isRecording ? 4 : 0);
@@ -176,11 +176,11 @@ export function GrinchCartoon({
     rightBrowTransform = `translate(0, ${lift})`;
   }
 
-  // Talking mouth cavity curve (sleek 3/4 angled cel mouth, NOT a huge round hole)
-  const talkPath = `M 192 ${338 - mouthOpen * 3}
-    Q 248 ${346 - mouthOpen * 10} ${312 + mouthOpen * 10} ${296 - mouthOpen * 8}
-    Q 278 ${358 + jawDrop * 1.15} 234 ${366 + jawDrop * 0.95}
-    Q 206 ${360 + jawDrop * 0.55} 192 ${338 - mouthOpen * 3} Z`;
+  // Talking mouth cavity curve (sleek 3/4 angled cel mouth staying inside the chin)
+  const talkPath = `M 188 ${320 - mouthOpen * 3}
+    Q 244 ${330 - mouthOpen * 8} ${304 + mouthOpen * 8} ${292 - mouthOpen * 6}
+    Q 274 ${342 + jawDrop * 0.85} 230 ${348 + jawDrop * 0.72}
+    Q 204 ${344 + jawDrop * 0.45} 188 ${320 - mouthOpen * 3} Z`;
 
   return (
     <svg
@@ -419,7 +419,7 @@ export function GrinchCartoon({
 
         {/* === HUGE PUFFED UPPER MUZZLE PHILTRUM (Sweeps down into the chin smile!) === */}
         <path
-          d={`M 216 258 C 208 286, 210 318, 228 ${mouthOpen > 0.04 ? 334 - mouthOpen * 6 : chinPointY - 14}`}
+          d={`M 216 258 C 208 286, 210 308, 228 ${mouthOpen > 0.04 ? 320 - mouthOpen * 5 : chinPointY - 14}`}
           fill="none"
           stroke="#111209"
           strokeWidth="2.6"
@@ -434,20 +434,20 @@ export function GrinchCartoon({
             <g clipPath="url(#gTalkClip)">
               {/* Slanted cartoon upper teeth */}
               <path
-                d={`M 192 ${336 - mouthOpen * 4}
-                    Q 248 ${346 - mouthOpen * 10} ${312 + mouthOpen * 10} ${294 - mouthOpen * 8}
-                    L ${306 + mouthOpen * 8} ${310 - mouthOpen * 4}
-                    Q 248 ${358 - mouthOpen * 6} 196 ${348 - mouthOpen * 2} Z`}
+                d={`M 188 ${319 - mouthOpen * 3}
+                    Q 244 ${330 - mouthOpen * 8} ${304 + mouthOpen * 8} ${290 - mouthOpen * 6}
+                    L ${298 + mouthOpen * 6} ${304 - mouthOpen * 3}
+                    Q 244 ${340 - mouthOpen * 4} 192 ${330 - mouthOpen * 1} Z`}
                 fill="#f5f0c8"
                 stroke="#111209"
                 strokeWidth="2"
               />
               {/* Subtle red tongue */}
               <ellipse
-                cx="250"
-                cy={352 + jawDrop * 0.72}
-                rx={24 + mouthOpen * 12}
-                ry={9 + mouthOpen * 8}
+                cx="244"
+                cy={338 + jawDrop * 0.55}
+                rx={22 + mouthOpen * 10}
+                ry={8 + mouthOpen * 6}
                 fill="#bf2f3f"
               />
             </g>
