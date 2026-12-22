@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 /**
- * Hand-crafted classic 1966 Chuck Jones / Dr. Seuss cartoon Grinch SVG
- * with real cel-animation behaviors:
- *  - Exact quadratic Bezier mouth math (zero gaps or floating teeth)
- *  - Smooth audio-driven lip-sync (upper lip flex, jaw drop, crooked teeth, tongue)
- *  - Legendary slow-creeping "wonderful, awful idea" evil grin up into his cheeks
- *  - Natural blinking, shifty yellow-and-red eyes, expressive wicked eyebrows
+ * Hand-crafted 1966 Chuck Jones / Dr. Seuss Grinch cel animation.
+ * Sculpted to match the iconic 3/4 smug silhouette:
+ *  - Long wavy S-curved top fur tufts (not stiff triangles)
+ *  - Huge rounded cheeks bulging high beside his eyes, tapering to a sharp chin
+ *  - Narrow, hooded, slanted yellow eyes with vertical crimson irises
+ *  - Heavy sweeping feathery brows & scrunched nose close under the eyes
+ *  - Big puffed Dr. Seuss muzzle with the curved philtrum
+ *  - Sleek asymmetrical olive-gold shaggy neck ruff
+ *  - Real-time audio-driven lip-sync + iconic creeping cheek-wide evil grin
  */
 export function GrinchCartoon({
   mood = 'grumpy',
@@ -24,18 +27,18 @@ export function GrinchCartoon({
   const grinRafRef = useRef(null);
   const grinValRef = useRef(0);
 
-  // Natural periodic eye blinking
+  // Natural periodic blinking
   useEffect(() => {
     let blinkTimeout;
     let openTimeout;
     const scheduleBlink = () => {
-      const delay = 2500 + Math.random() * 3400;
+      const delay = 2600 + Math.random() * 3500;
       blinkTimeout = setTimeout(() => {
         setIsBlinking(true);
         openTimeout = setTimeout(() => {
           setIsBlinking(false);
           scheduleBlink();
-        }, 140);
+        }, 135);
       }, delay);
     };
     scheduleBlink();
@@ -45,31 +48,30 @@ export function GrinchCartoon({
     };
   }, []);
 
-  // Shifty, suspicious cartoon eye glances
+  // Shifty sinister side-glances
   useEffect(() => {
     if (isRecording) {
-      setEyeOffset({ x: 0, y: 1.5 });
+      setEyeOffset({ x: 0.8, y: 1.2 });
       return;
     }
     if (isThinking) {
-      setEyeOffset({ x: 6, y: -2.5 });
+      setEyeOffset({ x: 3.5, y: -1.8 });
       return;
     }
     const interval = setInterval(() => {
       const choices = [
         { x: 0, y: 0 },
-        { x: -5, y: -0.5 },
-        { x: 5, y: -0.5 },
-        { x: 0, y: 1 },
-        { x: -3, y: 0.5 },
-        { x: 3, y: -1 },
+        { x: -3.2, y: 0 },
+        { x: 3.2, y: -0.6 },
+        { x: 0.8, y: 0.9 },
+        { x: -1.8, y: 0.6 },
       ];
       setEyeOffset(choices[Math.floor(Math.random() * choices.length)]);
-    }, 2800);
+    }, 3000);
     return () => clearInterval(interval);
   }, [isRecording, isThinking]);
 
-  // Trigger the legendary slow creeping evil grin on mocking turns & periodically while idle
+  // Iconic slow-creeping "wonderful, awful idea" grin trigger
   useEffect(() => {
     if (forceGrin !== null) return;
     if (mood === 'defeated' || isRecording) {
@@ -88,11 +90,11 @@ export function GrinchCartoon({
       }, 300);
     } else if (!isSpeaking) {
       loopInterval = setInterval(() => {
-        if (Math.random() < 0.7) {
+        if (Math.random() < 0.72) {
           setGrinTarget(true);
           endTimer = setTimeout(() => setGrinTarget(false), 2900);
         }
-      }, 6800);
+      }, 6500);
     } else {
       setGrinTarget(false);
     }
@@ -104,7 +106,7 @@ export function GrinchCartoon({
     };
   }, [mood, isSpeaking, isRecording, forceGrin]);
 
-  // Smooth slow creep UP (like the iconic 1966 animation!) and smooth ease back
+  // Smooth slow wicked creep UP, smooth ease down
   useEffect(() => {
     if (forceGrin !== null) {
       setGrinAmount(forceGrin);
@@ -120,7 +122,7 @@ export function GrinchCartoon({
         grinRafRef.current = null;
         return;
       }
-      const speed = target > current ? 0.04 : 0.085;
+      const speed = target > current ? 0.042 : 0.085;
       grinValRef.current = current + diff * speed;
       setGrinAmount(grinValRef.current);
       grinRafRef.current = requestAnimationFrame(step);
@@ -137,73 +139,48 @@ export function GrinchCartoon({
       : isSpeaking
       ? Math.max(0, Math.min(1, (level - 0.03) * 1.45))
       : 0;
-
-  const g = grinAmount; // 0..1 creeping evil grin
+  const g = grinAmount;
   const isDefeated = mood === 'defeated' && !isSpeaking && g < 0.1;
 
-  // === Exact quadratic Bezier mouth geometry ===
-  // 1) Closed smirk -> Evil grin creeping HIGH up into the cheeks
-  const smirkLeftX = 166 - g * 36; // 166 -> 130
-  const smirkRightX = 334 + g * 36; // 334 -> 370
-  const smirkCornerY = 304 - g * 56; // 304 -> 248 (right up next to his eyes!)
-  const smirkMidY = 342 + g * 10; // exact lowest center y of smile: 342 -> 352
-  const smirkCtrlY = 2 * smirkMidY - smirkCornerY; // mathematically puts midpoint at smirkMidY!
-  const toothReveal = Math.max(0, (g - 0.38) / 0.62); // 0..1 wicked teeth flash at grin peak
-  const grinLowerCtrlY = smirkCtrlY + 34 * toothReveal;
-  const grinLowerMidY = (smirkCornerY + grinLowerCtrlY) / 2;
+  // Dynamic facial mechanics anchored to the 3/4 smug silhouette
+  const jawDrop = mouthOpen * 34;
+  const cheekLift = g * 10 + mouthOpen * 2.5;
+  const grinRightX = 326 + g * 18;
+  const grinRightY = 266 - g * 28;
+  const grinLeftX = 160 - g * 10;
+  const grinLeftY = 278 - g * 14;
+  const chinPointY = 368 + g * 6 + jawDrop * 0.35;
 
-  // 2) Talking lip-sync mouth
-  const jawDrop = mouthOpen * 40;
-  const talkLeftX = 176 - mouthOpen * 6;
-  const talkRightX = 324 + mouthOpen * 6;
-  const talkCornerY = 308 - mouthOpen * 4;
-  const talkUpperCtrlY = 348 - mouthOpen * 16;
-  const talkLowerCtrlY = 356 + jawDrop * 2.25;
-  const talkUpperMidY = (talkCornerY + talkUpperCtrlY) / 2;
-  const talkLowerMidY = (talkCornerY + talkLowerCtrlY) / 2;
+  // Eyelid squint & blink
+  const squintDrop = isBlinking ? 26 : isDefeated ? 9 : g * 6 + (isRecording ? 4 : 0);
 
-  // Exact philtrum bottom coordinate so it ALWAYS touches the upper lip cleanly
-  const philtrumEndY =
-    mouthOpen > 0.04 ? talkUpperMidY : isDefeated ? 324 : smirkMidY;
+  // Subtle head motion
+  const headY = isSpeaking ? -mouthOpen * 3.8 : 0;
+  const headRot = isSpeaking ? Math.sin(mouthOpen * Math.PI) * 1.0 : g * -1.4;
 
   // Eyebrow acting
-  let leftBrowTransform = 'translate(0, 0) rotate(0 205 186)';
-  let rightBrowTransform = 'translate(0, 0) rotate(0 295 186)';
-
+  let leftBrowTransform = 'translate(0, 0)';
+  let rightBrowTransform = 'translate(0, 0)';
   if (isDefeated) {
-    leftBrowTransform = 'translate(0, 12) rotate(-18 205 186)';
-    rightBrowTransform = 'translate(0, 12) rotate(18 295 186)';
+    leftBrowTransform = 'translate(-2, 10) rotate(-18 205 186)';
+    rightBrowTransform = 'translate(2, 10) rotate(18 282 182)';
   } else if (isRecording) {
-    leftBrowTransform = 'translate(0, 6) rotate(6 205 186)';
-    rightBrowTransform = 'translate(0, -10) rotate(-9 295 186)';
-  } else if (g > 0.04) {
-    const lift = (-g * 8).toFixed(1);
-    const tilt = (g * 8).toFixed(1);
-    leftBrowTransform = `translate(0, ${lift}) rotate(${tilt} 205 186)`;
-    rightBrowTransform = `translate(0, ${lift}) rotate(${-tilt} 295 186)`;
+    leftBrowTransform = 'translate(0, 5) rotate(6 205 186)';
+    rightBrowTransform = 'translate(0, -8) rotate(-8 282 182)';
+  } else if (g > 0.05) {
+    leftBrowTransform = `translate(0, ${(-g * 6).toFixed(1)}) rotate(${(g * 5).toFixed(1)} 205 186)`;
+    rightBrowTransform = `translate(0, ${(-g * 7).toFixed(1)}) rotate(${(-g * 6).toFixed(1)} 282 182)`;
   } else if (isSpeaking) {
-    const lift = (-mouthOpen * 7).toFixed(1);
-    leftBrowTransform = `translate(0, ${lift}) rotate(${(mouthOpen * 3.5).toFixed(1)} 205 186)`;
-    rightBrowTransform = `translate(0, ${lift}) rotate(${(-mouthOpen * 3.5).toFixed(1)} 295 186)`;
+    const lift = (-mouthOpen * 5.5).toFixed(1);
+    leftBrowTransform = `translate(0, ${lift})`;
+    rightBrowTransform = `translate(0, ${lift})`;
   }
 
-  // Eyelid squint/blink
-  const squintY = isBlinking ? 38 : isDefeated ? 15 : g * 12 + (isRecording ? 7 : 0);
-
-  // Subtle head bounce & tilt while talking/grinning
-  const headY = isSpeaking ? -mouthOpen * 4.5 : 0;
-  const headRot = isSpeaking ? Math.sin(mouthOpen * Math.PI) * 1.2 : g * -1.6;
-  const cheekLift = g * 18 + mouthOpen * 4;
-
-  // Talking mouth path string (reused for fill, clipPath, and crisp top stroke)
-  const talkMouthPath = `M ${talkLeftX} ${talkCornerY}
-    Q 250 ${talkUpperCtrlY} ${talkRightX} ${talkCornerY}
-    Q 250 ${talkLowerCtrlY} ${talkLeftX} ${talkCornerY} Z`;
-
-  // Evil grin teeth cavity path
-  const grinTeethPath = `M ${smirkLeftX + 18} ${smirkCornerY + 12}
-    Q 250 ${smirkCtrlY - 4} ${smirkRightX - 18} ${smirkCornerY + 12}
-    Q 250 ${grinLowerCtrlY} ${smirkLeftX + 18} ${smirkCornerY + 12} Z`;
+  // Talking mouth cavity curve (sleek 3/4 angled cel mouth, NOT a huge round hole)
+  const talkPath = `M 192 ${338 - mouthOpen * 3}
+    Q 248 ${346 - mouthOpen * 10} ${312 + mouthOpen * 10} ${296 - mouthOpen * 8}
+    Q 278 ${358 + jawDrop * 1.15} 234 ${366 + jawDrop * 0.95}
+    Q 206 ${360 + jawDrop * 0.55} 192 ${338 - mouthOpen * 3} Z`;
 
   return (
     <svg
@@ -213,421 +190,328 @@ export function GrinchCartoon({
       aria-label="El Grinch"
     >
       <defs>
-        {/* Classic 1966 TV cel twilight purple backdrop */}
-        <radialGradient id="celBg" cx="50%" cy="44%" r="64%">
-          <stop offset="0%" stopColor={g > 0.3 ? '#623892' : '#4d2d73'} />
-          <stop offset="68%" stopColor="#2e1849" />
-          <stop offset="100%" stopColor="#190c2a" />
+        {/* Classic moody twilight purple backdrop */}
+        <radialGradient id="celBg2" cx="50%" cy="46%" r="64%">
+          <stop offset="0%" stopColor={g > 0.3 ? '#5e358e' : '#4a2a70'} />
+          <stop offset="68%" stopColor="#2c1747" />
+          <stop offset="100%" stopColor="#180b29" />
         </radialGradient>
 
-        {/* Subtle eerie lime glow that intensifies during the evil grin */}
-        <radialGradient id="evilAura" cx="50%" cy="46%" r="48%">
-          <stop offset="0%" stopColor="#9cff2e" stopOpacity={0.12 + g * 0.16} />
-          <stop offset="100%" stopColor="#9cff2e" stopOpacity="0" />
-        </radialGradient>
-
-        {/* Classic Chuck Jones acid-lime Grinch fur */}
-        <linearGradient id="grinchFur" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#94e420" />
-          <stop offset="56%" stopColor="#7ecb14" />
-          <stop offset="100%" stopColor="#65ad0c" />
+        {/* Authentic 1966 bright acid-lime fur */}
+        <linearGradient id="seussGreen" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#93e318" />
+          <stop offset="55%" stopColor="#82d10e" />
+          <stop offset="100%" stopColor="#6eb60a" />
         </linearGradient>
 
-        <linearGradient id="grinchShadow" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#69b00f" />
-          <stop offset="100%" stopColor="#4f8809" />
+        {/* Olive-brown shaggy neck ruff */}
+        <linearGradient id="seussRuff" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#877d19" />
+          <stop offset="100%" stopColor="#635b0f" />
         </linearGradient>
 
-        {/* Iconic olive-mustard shaggy chest ruff */}
-        <linearGradient id="neckRuff" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#948715" />
-          <stop offset="100%" stopColor="#685d0b" />
+        {/* Classic bright yellow eye */}
+        <linearGradient id="seussEye" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#f5e625" />
+          <stop offset="100%" stopColor="#e5b812" />
         </linearGradient>
 
-        {/* Bright yellow cartoon sclera */}
-        <radialGradient id="yellowEye" cx="50%" cy="48%" r="56%">
-          <stop offset="0%" stopColor="#fff45e" />
-          <stop offset="76%" stopColor="#ffd90f" />
-          <stop offset="100%" stopColor="#e5a800" />
-        </radialGradient>
-
-        <clipPath id="leftEyeClip">
-          <path d="M 162 214 C 178 197, 214 202, 232 225 C 214 242, 178 240, 162 214 Z" />
+        {/* Eye clips */}
+        <clipPath id="gLeftEyeClip">
+          <path d="M 182 215 C 194 205, 214 212, 224 226 C 212 235, 192 236, 182 225 Z" />
         </clipPath>
-        <clipPath id="rightEyeClip">
-          <path d="M 338 214 C 322 197, 286 202, 268 225 C 286 242, 322 240, 338 214 Z" />
+        <clipPath id="gRightEyeClip">
+          <path d="M 244 226 C 258 206, 286 198, 306 206 C 302 224, 282 236, 244 232 Z" />
         </clipPath>
-        <clipPath id="talkMouthClip">
-          <path d={talkMouthPath} />
-        </clipPath>
-        <clipPath id="grinTeethClip">
-          <path d={grinTeethPath} />
+        <clipPath id="gTalkClip">
+          <path d={talkPath} />
         </clipPath>
       </defs>
 
-      {/* Vintage animation cel backdrop */}
-      <rect width="500" height="540" fill="url(#celBg)" />
-      <circle cx="250" cy="252" r="225" fill="url(#evilAura)" />
+      {/* Backdrop */}
+      <rect width="500" height="540" fill="url(#celBg2)" />
 
-      {/* Subtle backdrop snowflakes */}
-      <g fill="#fff8e8" opacity="0.22">
-        <circle cx="58" cy="74" r="2.6" />
-        <circle cx="436" cy="108" r="3" />
-        <circle cx="84" cy="396" r="2.2" />
-        <circle cx="426" cy="342" r="2.6" />
-        <circle cx="42" cy="232" r="1.8" />
-        <circle cx="458" cy="218" r="2" />
-      </g>
-
-      {/* Skinny green torso + iconic shaggy olive neck ruff */}
+      {/* Skinny green torso + sleek asymmetrical 1966 olive neck ruff */}
       <g className="grinch-body-breath">
+        {/* Neck / chest column */}
         <path
-          d="M 196 540 C 198 475, 208 422, 218 395 L 282 395 C 292 422, 302 475, 304 540 Z"
-          fill="url(#grinchFur)"
-          stroke="#11130b"
-          strokeWidth="4.2"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M 218 394 Q 250 422 282 394 L 286 420 Q 250 436 214 420 Z"
-          fill="url(#grinchShadow)"
-        />
-        <path
-          d="M 216 402
-             C 200 418, 178 446, 166 474
-             L 196 462
-             L 184 504
-             L 220 478
-             L 222 522
-             L 254 484
-             L 276 520
-             L 288 478
-             L 322 504
-             L 312 462
-             L 340 472
-             C 326 442, 306 416, 286 400
-             Q 250 424 216 402 Z"
-          fill="url(#neckRuff)"
-          stroke="#11130b"
-          strokeWidth="4"
-          strokeLinejoin="round"
-        />
-        <path d="M 210 432 L 195 460" stroke="#11130b" strokeWidth="2.4" strokeLinecap="round" />
-        <path d="M 244 438 L 234 482" stroke="#11130b" strokeWidth="2.4" strokeLinecap="round" />
-        <path d="M 278 434 L 288 476" stroke="#11130b" strokeWidth="2.4" strokeLinecap="round" />
-      </g>
-
-      {/* Main animated Grinch Head */}
-      <g
-        className="grinch-head-group"
-        transform={`translate(0, ${headY.toFixed(2)}) rotate(${headRot.toFixed(2)} 250 380)`}
-      >
-        {/* Classic pear-shaped Chuck Jones head with twin top tufts & shaggy cheek edges */}
-        <path
-          d={`M 250 112
-              C 242 74, 212 48, 146 34
-              C 178 62, 206 78, 218 118
-              C 192 130, 176 160, 174 196
-              C 146 196, 114 212, 108 242
-              C 96 266, 106 286, 116 300
-              L 106 312
-              C 118 326, 134 338, 148 350
-              C 176 376, 208 394, 250 ${404 + jawDrop * 0.45}
-              C 292 394, 324 376, 352 350
-              C 366 338, 382 326, 394 312
-              L 384 300
-              C 394 286, 404 266, 392 242
-              C 386 212, 354 196, 326 196
-              C 324 160, 308 130, 282 118
-              C 296 76, 326 54, 362 26
-              C 302 42, 266 66, 250 112 Z`}
-          fill="url(#grinchFur)"
-          stroke="#11130b"
-          strokeWidth="4.4"
+          d="M 240 368 C 246 396, 250 418, 246 540 L 320 540 C 316 442, 312 396, 306 364 Z"
+          fill="url(#seussGreen)"
+          stroke="#111209"
+          strokeWidth="3.6"
           strokeLinejoin="round"
         />
 
-        {/* Classic Chuck Jones sketchy forehead, cheek & chin linework */}
-        <g fill="none" stroke="#11130b" strokeLinecap="round">
-          <path d="M 206 136 Q 228 128 242 134" strokeWidth="2.2" />
-          <path d="M 258 134 Q 272 128 294 136" strokeWidth="2.2" />
-          <path d="M 218 149 Q 250 141 282 149" strokeWidth="2" opacity="0.85" />
-
-          {/* Cheek contour lines that lift when grinning */}
-          <g transform={`translate(0, ${(-cheekLift * 0.45).toFixed(1)})`}>
-            <path d="M 122 232 C 118 258, 128 286, 148 308" strokeWidth="2.4" />
-            <path d="M 134 238 C 132 256, 140 276, 154 292" strokeWidth="1.9" opacity="0.8" />
-            <path d="M 378 232 C 382 258, 372 286, 352 308" strokeWidth="2.4" />
-            <path d="M 366 238 C 368 256, 360 276, 346 292" strokeWidth="1.9" opacity="0.8" />
-          </g>
-
-          {/* Lower chin fold */}
-          <path
-            d={`M 216 ${382 + jawDrop * 0.4} Q 250 ${394 + jawDrop * 0.44} 284 ${382 + jawDrop * 0.4}`}
-            strokeWidth="2.4"
-            opacity="0.85"
-          />
-        </g>
-
-        {/* LEFT EYE */}
-        <g>
-          <path
-            d="M 162 214 C 178 197, 214 202, 232 225 C 214 242, 178 240, 162 214 Z"
-            fill="url(#yellowEye)"
-          />
-          <g clipPath="url(#leftEyeClip)">
-            <g transform={`translate(${eyeOffset.x}, ${eyeOffset.y})`}>
-              <ellipse cx="203" cy="222" rx="10.5" ry="11.5" fill="#d91c1c" stroke="#5e0808" strokeWidth="1.8" />
-              <ellipse cx="203" cy="222" rx="4.2" ry="6.2" fill="#120606" />
-              <circle cx="206.5" cy="217.5" r="2.3" fill="#fffce0" />
-            </g>
-            <path
-              d={`M 150 184 L 244 184 L 244 ${200 + squintY} Q 198 ${208 + squintY} 150 ${196 + squintY} Z`}
-              fill="#7ecb14"
-              stroke="#11130b"
-              strokeWidth="3.2"
-            />
-            {g > 0.08 && (
-              <path
-                d={`M 152 ${248 - g * 12} Q 198 ${236 - g * 14} 244 ${248 - g * 10} L 244 260 L 152 260 Z`}
-                fill="#7ecb14"
-                stroke="#11130b"
-                strokeWidth="2.6"
-              />
-            )}
-          </g>
-          <path
-            d="M 162 214 C 178 197, 214 202, 232 225 C 214 242, 178 240, 162 214 Z"
-            fill="none"
-            stroke="#11130b"
-            strokeWidth="3.6"
-            strokeLinejoin="round"
-          />
-          <path d="M 162 214 L 147 204" stroke="#11130b" strokeWidth="2.8" strokeLinecap="round" />
-          <path d="M 166 239 Q 196 248 224 240" fill="none" stroke="#11130b" strokeWidth="1.9" strokeLinecap="round" />
-          <path d="M 176 246 Q 198 252 218 247" fill="none" stroke="#11130b" strokeWidth="1.4" opacity="0.7" strokeLinecap="round" />
-        </g>
-
-        {/* RIGHT EYE */}
-        <g>
-          <path
-            d="M 338 214 C 322 197, 286 202, 268 225 C 286 242, 322 240, 338 214 Z"
-            fill="url(#yellowEye)"
-          />
-          <g clipPath="url(#rightEyeClip)">
-            <g transform={`translate(${eyeOffset.x}, ${eyeOffset.y})`}>
-              <ellipse cx="297" cy="222" rx="10.5" ry="11.5" fill="#d91c1c" stroke="#5e0808" strokeWidth="1.8" />
-              <ellipse cx="297" cy="222" rx="4.2" ry="6.2" fill="#120606" />
-              <circle cx="300.5" cy="217.5" r="2.3" fill="#fffce0" />
-            </g>
-            <path
-              d={`M 256 184 L 350 184 L 350 ${196 + squintY} Q 302 ${208 + squintY} 256 ${200 + squintY} Z`}
-              fill="#7ecb14"
-              stroke="#11130b"
-              strokeWidth="3.2"
-            />
-            {g > 0.08 && (
-              <path
-                d={`M 256 ${248 - g * 10} Q 302 ${236 - g * 14} 348 ${248 - g * 12} L 348 260 L 256 260 Z`}
-                fill="#7ecb14"
-                stroke="#11130b"
-                strokeWidth="2.6"
-              />
-            )}
-          </g>
-          <path
-            d="M 338 214 C 322 197, 286 202, 268 225 C 286 242, 322 240, 338 214 Z"
-            fill="none"
-            stroke="#11130b"
-            strokeWidth="3.6"
-            strokeLinejoin="round"
-          />
-          <path d="M 338 214 L 353 204" stroke="#11130b" strokeWidth="2.8" strokeLinecap="round" />
-          <path d="M 334 239 Q 304 248 276 240" fill="none" stroke="#11130b" strokeWidth="1.9" strokeLinecap="round" />
-          <path d="M 324 246 Q 302 252 282 247" fill="none" stroke="#11130b" strokeWidth="1.4" opacity="0.7" strokeLinecap="round" />
-        </g>
-
-        {/* ICONIC SWEEPING WICKED BLACK EYEBROWS */}
-        <g className="grinch-brow" transform={leftBrowTransform}>
-          <path d="M 239 216 C 222 192, 186 170, 142 152 C 166 174, 198 190, 232 222 Z" fill="#11130b" />
-          <path d="M 152 162 L 136 144" stroke="#11130b" strokeWidth="3.2" strokeLinecap="round" />
-        </g>
-        <g className="grinch-brow" transform={rightBrowTransform}>
-          <path d="M 261 216 C 278 192, 314 170, 358 152 C 334 174, 302 190, 268 222 Z" fill="#11130b" />
-          <path d="M 348 162 L 364 144" stroke="#11130b" strokeWidth="3.2" strokeLinecap="round" />
-        </g>
-
-        {/* Nose bridge scrunch wrinkles */}
-        <path d="M 244 218 L 244 234" stroke="#11130b" strokeWidth="2.2" strokeLinecap="round" />
-        <path d="M 256 218 L 256 234" stroke="#11130b" strokeWidth="2.2" strokeLinecap="round" />
-
-        {/* Classic scrunched button nose */}
+        {/* Iconic drooping jagged olive ruff */}
         <path
-          d="M 236 250 C 238 238, 262 238, 264 250 C 262 259, 255 262, 250 262 C 245 262, 238 259, 236 250 Z"
-          fill="#6ab410"
-          stroke="#11130b"
+          d="M 272 362
+             C 248 378, 224 416, 214 452
+             L 234 446
+             L 220 492
+             L 252 466
+             L 246 520
+             L 284 470
+             L 304 510
+             L 318 446
+             C 316 410, 308 378, 294 360
+             Q 282 366 272 362 Z"
+          fill="url(#seussRuff)"
+          stroke="#111209"
           strokeWidth="3.4"
           strokeLinejoin="round"
         />
-        <path d="M 243 252 Q 246 255 248 252" fill="none" stroke="#11130b" strokeWidth="2.2" strokeLinecap="round" />
-        <path d="M 252 252 Q 254 255 257 252" fill="none" stroke="#11130b" strokeWidth="2.2" strokeLinecap="round" />
+        <path d="M 250 410 L 236 456" stroke="#111209" strokeWidth="2.1" strokeLinecap="round" />
+        <path d="M 282 404 L 274 468" stroke="#111209" strokeWidth="2.1" strokeLinecap="round" />
+      </g>
 
-        {/* Classic long philtrum line terminating EXACTLY on the upper lip */}
+      {/* Main animated 3/4 Chuck Jones Grinch Head */}
+      <g
+        className="grinch-head-group"
+        transform={`translate(0, ${headY.toFixed(2)}) rotate(${headRot.toFixed(2)} 255 360)`}
+      >
+        {/* === SILHOUETTE: Long wavy S-curved twin tufts + huge high puffy cheeks + sharp pointed chin === */}
         <path
-          d={`M 250 262 C 248 286, 249 306, 250 ${philtrumEndY.toFixed(1)}`}
+          d={`M 252 122
+              C 250 96, 240 82, 224 72
+              C 206 60, 178 68, 152 60
+              C 162 72, 180 80, 198 84
+              C 218 89, 232 104, 234 128
+              C 204 142, 186 168, 182 196
+              C 148 188, 122 204, 114 236
+              C 108 264, 122 296, 146 318
+              C 172 342, 200 356, 232 ${chinPointY}
+              C 272 362, 314 344, 344 318
+              C 374 290, 388 250, 378 214
+              C 368 184, 340 166, 312 174
+              C 312 146, 298 122, 276 112
+              C 292 84, 316 66, 346 58
+              C 368 52, 388 46, 404 34
+              C 386 38, 366 40, 342 42
+              C 308 46, 272 68, 252 122 Z`}
+          fill="url(#seussGreen)"
+          stroke="#111209"
+          strokeWidth="3.8"
+          strokeLinejoin="round"
+        />
+
+        {/* Delicate organic Chuck Jones ink creases (forehead + cheeks) */}
+        <g fill="none" stroke="#111209" strokeLinecap="round">
+          {/* Forehead ridges */}
+          <path d="M 206 146 C 218 136, 230 132, 240 130" strokeWidth="1.9" />
+          <path d="M 202 158 C 214 148, 226 142, 236 140" strokeWidth="1.7" />
+          <path d="M 262 128 C 276 126, 290 130, 300 138" strokeWidth="1.9" />
+          <path d="M 268 140 C 282 138, 294 144, 304 152" strokeWidth="1.7" />
+
+          {/* Iconic concentric rounded cheek fur lines on both huge bulging cheeks */}
+          <g transform={`translate(0, ${(-cheekLift * 0.35).toFixed(1)})`}>
+            {/* Left huge cheek */}
+            <path d="M 134 218 C 122 238, 126 266, 146 286" strokeWidth="1.8" />
+            <path d="M 148 214 C 138 232, 140 256, 156 274" strokeWidth="1.6" />
+            <path d="M 162 216 C 154 230, 156 248, 166 262" strokeWidth="1.4" opacity="0.8" />
+
+            {/* Right huge cheek */}
+            <path d="M 358 198 C 374 224, 368 262, 344 292" strokeWidth="1.8" />
+            <path d="M 344 202 C 358 224, 354 256, 334 282" strokeWidth="1.6" />
+            <path d="M 332 208 C 344 226, 340 252, 324 274" strokeWidth="1.4" opacity="0.8" />
+          </g>
+
+          {/* Subtle chin fold crease */}
+          <path
+            d={`M 216 ${chinPointY - 14} C 232 ${chinPointY - 8}, 248 ${chinPointY - 8}, 264 ${chinPointY - 14}`}
+            strokeWidth="1.8"
+            opacity="0.8"
+          />
+        </g>
+
+        {/* === LEFT EYE (Narrow slanted hooded yellow eye + vertical red iris) === */}
+        <g>
+          <path
+            d="M 182 215 C 194 205, 214 212, 224 226 C 212 235, 192 236, 182 225 Z"
+            fill="url(#seussEye)"
+          />
+          <g clipPath="url(#gLeftEyeClip)">
+            <g transform={`translate(${eyeOffset.x}, ${eyeOffset.y})`}>
+              <ellipse cx="206" cy="222" rx="4.8" ry="8.8" fill="#d91e1e" stroke="#4f0606" strokeWidth="1.2" />
+              <ellipse cx="206" cy="221" rx="1.6" ry="3.4" fill="#180404" />
+            </g>
+            {/* Heavy upper hooded eyelid */}
+            <path
+              d={`M 172 194 L 234 194 L 234 ${208 + squintDrop} Q 204 ${214 + squintDrop} 172 ${205 + squintDrop} Z`}
+              fill="#82d10e"
+              stroke="#111209"
+              strokeWidth="2.4"
+            />
+          </g>
+          <path
+            d="M 182 215 C 194 205, 214 212, 224 226 C 212 235, 192 236, 182 225 Z"
+            fill="none"
+            stroke="#111209"
+            strokeWidth="2.8"
+            strokeLinejoin="round"
+          />
+          {/* Corner eye lashes & under-eye crease */}
+          <path d="M 182 215 L 172 206" stroke="#111209" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M 180 232 Q 202 242 222 236" fill="none" stroke="#111209" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M 184 240 Q 200 247 216 243" fill="none" stroke="#111209" strokeWidth="1.3" opacity="0.75" strokeLinecap="round" />
+        </g>
+
+        {/* === RIGHT EYE (Longer slanted menacing 3/4 eye + vertical red iris) === */}
+        <g>
+          <path
+            d="M 244 226 C 258 206, 286 198, 306 206 C 302 224, 282 236, 244 232 Z"
+            fill="url(#seussEye)"
+          />
+          <g clipPath="url(#gRightEyeClip)">
+            <g transform={`translate(${eyeOffset.x}, ${eyeOffset.y})`}>
+              <ellipse cx="276" cy="218" rx="5.2" ry="9.4" fill="#d91e1e" stroke="#4f0606" strokeWidth="1.2" />
+              <ellipse cx="276" cy="217" rx="1.7" ry="3.6" fill="#180404" />
+            </g>
+            {/* Heavy upper hooded eyelid */}
+            <path
+              d={`M 234 190 L 316 190 L 316 ${200 + squintDrop} Q 274 ${214 + squintDrop} 234 ${210 + squintDrop} Z`}
+              fill="#82d10e"
+              stroke="#111209"
+              strokeWidth="2.4"
+            />
+          </g>
+          <path
+            d="M 244 226 C 258 206, 286 198, 306 206 C 302 224, 282 236, 244 232 Z"
+            fill="none"
+            stroke="#111209"
+            strokeWidth="2.8"
+            strokeLinejoin="round"
+          />
+          <path d="M 306 206 L 318 197" stroke="#111209" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M 248 238 Q 278 242 306 226" fill="none" stroke="#111209" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M 260 245 Q 282 246 302 236" fill="none" stroke="#111209" strokeWidth="1.3" opacity="0.75" strokeLinecap="round" />
+        </g>
+
+        {/* === FEATHERY SWEEPING WICKED EYEBROWS === */}
+        <g className="grinch-brow" transform={leftBrowTransform}>
+          <path
+            d="M 230 220 C 212 198, 190 178, 166 154 C 180 174, 200 198, 224 222 Z"
+            fill="#111209"
+          />
+          <path d="M 176 168 L 160 156" stroke="#111209" strokeWidth="2" strokeLinecap="round" />
+          <path d="M 188 180 L 170 170" stroke="#111209" strokeWidth="1.8" strokeLinecap="round" />
+        </g>
+        <g className="grinch-brow" transform={rightBrowTransform}>
+          <path
+            d="M 238 222 C 258 190, 290 162, 324 134 C 300 164, 272 192, 246 224 Z"
+            fill="#111209"
+          />
+          <path d="M 314 148 L 328 134" stroke="#111209" strokeWidth="2" strokeLinecap="round" />
+          <path d="M 298 164 L 316 152" stroke="#111209" strokeWidth="1.8" strokeLinecap="round" />
+        </g>
+
+        {/* Tight bridge frown creases between the brows */}
+        <path d="M 229 216 L 228 232" stroke="#111209" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M 236 218 L 236 234" stroke="#111209" strokeWidth="1.8" strokeLinecap="round" />
+
+        {/* === SCRUNCHED DR. SEUSS NOSE (High up, tucked right under the eyes) === */}
+        <path
+          d="M 204 252 C 206 240, 222 238, 232 246 C 240 242, 250 246, 250 256 C 242 260, 214 260, 204 252 Z"
+          fill="#82d10e"
+          stroke="#111209"
+          strokeWidth="2.8"
+          strokeLinejoin="round"
+        />
+
+        {/* === HUGE PUFFED UPPER MUZZLE PHILTRUM (Sweeps down into the chin smile!) === */}
+        <path
+          d={`M 216 258 C 208 286, 210 318, 228 ${mouthOpen > 0.04 ? 334 - mouthOpen * 6 : chinPointY - 14}`}
           fill="none"
-          stroke="#11130b"
-          strokeWidth="3.2"
+          stroke="#111209"
+          strokeWidth="2.6"
           strokeLinecap="round"
         />
 
-        {/* Subtle muzzle whisker dots */}
-        <g fill="#11130b" opacity="0.7">
-          <circle cx="196" cy="296" r="2.2" />
-          <circle cx="212" cy="312" r="2" />
-          <circle cx="304" cy="296" r="2.2" />
-          <circle cx="288" cy="312" r="2" />
-        </g>
-
-        {/* === ANIMATED CARTOON MOUTH === */}
+        {/* === MOUTH & LEGENDARY 1966 EVIL GRIN === */}
         {mouthOpen > 0.04 ? (
-          /* REAL-TIME AUDIO LIP-SYNC TALKING MOUTH */
+          /* SMOOTH 3/4 LIP-SYNC TALKING MOUTH */
           <g>
-            {/* Cheek smile corner dimples */}
-            <path
-              d={`M ${talkLeftX - 10} ${talkCornerY - 6} Q ${talkLeftX - 4} ${talkCornerY + 2} ${talkLeftX + 2} ${talkCornerY + 2}`}
-              fill="none"
-              stroke="#11130b"
-              strokeWidth="3.2"
-              strokeLinecap="round"
-            />
-            <path
-              d={`M ${talkRightX + 10} ${talkCornerY - 6} Q ${talkRightX + 4} ${talkCornerY + 2} ${talkRightX - 2} ${talkCornerY + 2}`}
-              fill="none"
-              stroke="#11130b"
-              strokeWidth="3.2"
-              strokeLinecap="round"
-            />
-
-            {/* Mouth interior */}
-            <path d={talkMouthPath} fill="#440a12" />
-
-            {/* Teeth + Tongue cleanly clipped inside the exact mouth path */}
-            <g clipPath="url(#talkMouthClip)">
-              {/* Crooked cartoon upper teeth */}
+            <path d={talkPath} fill="#3f0811" />
+            <g clipPath="url(#gTalkClip)">
+              {/* Slanted cartoon upper teeth */}
               <path
-                d={`M ${talkLeftX + 6} ${talkCornerY - 4}
-                    Q 250 ${talkUpperCtrlY - 6} ${talkRightX - 6} ${talkCornerY - 4}
-                    L ${talkRightX - 10} ${talkUpperMidY + 13}
-                    Q 250 ${talkUpperMidY + 18} ${talkLeftX + 10} ${talkUpperMidY + 13} Z`}
-                fill="#f5f0cc"
-                stroke="#11130b"
-                strokeWidth="2.4"
+                d={`M 192 ${336 - mouthOpen * 4}
+                    Q 248 ${346 - mouthOpen * 10} ${312 + mouthOpen * 10} ${294 - mouthOpen * 8}
+                    L ${306 + mouthOpen * 8} ${310 - mouthOpen * 4}
+                    Q 248 ${358 - mouthOpen * 6} 196 ${348 - mouthOpen * 2} Z`}
+                fill="#f5f0c8"
+                stroke="#111209"
+                strokeWidth="2"
               />
-              {/* Subtle comic tooth dividers */}
-              <path
-                d={`M 222 ${talkUpperMidY - 8} L 222 ${talkUpperMidY + 15}
-                    M 250 ${talkUpperMidY - 10} L 250 ${talkUpperMidY + 17}
-                    M 278 ${talkUpperMidY - 8} L 278 ${talkUpperMidY + 15}`}
-                stroke="#11130b"
-                strokeWidth="1.9"
-                opacity="0.72"
-              />
-              {/* Animated red tongue */}
+              {/* Subtle red tongue */}
               <ellipse
                 cx="250"
-                cy={talkLowerMidY - 2}
-                rx={34 + mouthOpen * 16}
-                ry={13 + mouthOpen * 10}
-                fill="#c73545"
-                stroke="#6b101b"
-                strokeWidth="2.2"
+                cy={352 + jawDrop * 0.72}
+                rx={24 + mouthOpen * 12}
+                ry={9 + mouthOpen * 8}
+                fill="#bf2f3f"
               />
             </g>
-
-            {/* Crisp outer ink lip stroke */}
-            <path
-              d={talkMouthPath}
-              fill="none"
-              stroke="#11130b"
-              strokeWidth="4.2"
-              strokeLinejoin="round"
-            />
+            <path d={talkPath} fill="none" stroke="#111209" strokeWidth="3.2" strokeLinejoin="round" />
           </g>
         ) : isDefeated ? (
-          /* DEFEATED / RESIGNED GRUMPY FROWN */
-          <g fill="none" stroke="#11130b" strokeLinecap="round">
-            <path d="M 188 346 Q 250 318 312 346" strokeWidth="4.5" />
-            <path d="M 180 352 Q 186 344 194 344" strokeWidth="3.2" />
-            <path d="M 320 352 Q 314 344 306 344" strokeWidth="3.2" />
-          </g>
+          /* RESIGNED / DEFEATED GRUMPY FROWN */
+          <path
+            d="M 186 334 C 216 312, 266 310, 306 326"
+            fill="none"
+            stroke="#111209"
+            strokeWidth="3.4"
+            strokeLinecap="round"
+          />
         ) : (
-          /* CLOSED SMIRK -> SLOWLY STRETCHING INTO THE LEGENDARY 1966 EVIL GRIN! */
+          /* CLASSIC 1966 WRAPPED MUZZLE SMILE -> CREEPING CHEEK TEETH GRIN! */
           <g>
-            {/* Wicked sealed grinning teeth flash along the curve at grin peak */}
-            {toothReveal > 0.02 && (
-              <g opacity={toothReveal}>
-                <path d={grinTeethPath} fill="#f5f0cc" />
-                <g clipPath="url(#grinTeethClip)">
-                  <path
-                    d={`M 204 ${smirkMidY - 16} L 200 ${grinLowerMidY + 8}
-                        M 228 ${smirkMidY - 8} L 228 ${grinLowerMidY + 8}
-                        M 250 ${smirkMidY - 6} L 250 ${grinLowerMidY + 10}
-                        M 272 ${smirkMidY - 8} L 272 ${grinLowerMidY + 8}
-                        M 296 ${smirkMidY - 16} L 300 ${grinLowerMidY + 8}`}
-                    stroke="#11130b"
-                    strokeWidth="2.2"
-                  />
-                </g>
+            {/* Iconic side wedge of slanted white teeth tucked along the right cheek curve (like the real 1966 cel!) */}
+            {g > 0.25 && (
+              <g opacity={Math.min(1, (g - 0.25) * 1.6)}>
                 <path
-                  d={grinTeethPath}
-                  fill="none"
-                  stroke="#11130b"
-                  strokeWidth="3.6"
+                  d={`M 294 316 Q 312 290 ${grinRightX - 8} ${grinRightY + 10}
+                      Q 318 308 304 322 Z`}
+                  fill="#f5f2d6"
+                  stroke="#111209"
+                  strokeWidth="2.4"
                   strokeLinejoin="round"
+                />
+                {/* Vertical comic tooth ticks along the cheek wedge */}
+                <path
+                  d={`M 304 300 L 314 304
+                      M 310 288 L 320 292
+                      M 316 276 L 324 280`}
+                  stroke="#111209"
+                  strokeWidth="1.6"
+                  opacity={Math.min(1, (g - 0.35) * 1.8)}
                 />
               </g>
             )}
 
-            {/* Main iconic Grinch grin line sweeping smoothly all the way up into his cheeks */}
+            {/* Main sweeping smile line wrapping tightly around his enormous puffed muzzle */}
             <path
-              d={`M ${smirkLeftX} ${smirkCornerY} Q 250 ${smirkCtrlY} ${smirkRightX} ${smirkCornerY}`}
+              d={`M ${grinLeftX} ${grinLeftY}
+                  C 156 322, 186 346, 228 ${chinPointY - 14}
+                  C 272 346, 314 314, ${grinRightX} ${grinRightY}`}
               fill="none"
-              stroke="#11130b"
-              strokeWidth="4.8"
+              stroke="#111209"
+              strokeWidth="3.3"
               strokeLinecap="round"
             />
 
-            {/* Cheek smile dimples curving upward */}
+            {/* Cheek smile dimple curling sharply upward on the right cheek */}
             <path
-              d={`M ${smirkLeftX - 10} ${smirkCornerY + 7} Q ${smirkLeftX - 2} ${smirkCornerY - 6} ${smirkLeftX + 10} ${smirkCornerY - 4}`}
+              d={`M ${grinRightX - 10} ${grinRightY - 4} Q ${grinRightX + 2} ${grinRightY - 6} ${grinRightX + 10} ${grinRightY + 4}`}
               fill="none"
-              stroke="#11130b"
-              strokeWidth="3.4"
+              stroke="#111209"
+              strokeWidth="2.4"
               strokeLinecap="round"
             />
             <path
-              d={`M ${smirkRightX + 10} ${smirkCornerY + 7} Q ${smirkRightX + 2} ${smirkCornerY - 6} ${smirkRightX - 10} ${smirkCornerY - 4}`}
+              d={`M ${grinLeftX - 8} ${grinLeftY + 2} Q ${grinLeftX} ${grinLeftY - 8} ${grinLeftX + 10} ${grinLeftY - 6}`}
               fill="none"
-              stroke="#11130b"
-              strokeWidth="3.4"
-              strokeLinecap="round"
-            />
-
-            {/* Extra sinister cheek fold lines during the creeping evil grin */}
-            {g > 0.18 && (
-              <g fill="none" stroke="#11130b" strokeWidth="2.4" strokeLinecap="round" opacity={g}>
-                <path d={`M ${smirkLeftX - 14} ${smirkCornerY - 8} Q ${smirkLeftX - 5} ${smirkCornerY - 19} ${smirkLeftX + 7} ${smirkCornerY - 16}`} />
-                <path d={`M ${smirkRightX + 14} ${smirkCornerY - 8} Q ${smirkRightX + 5} ${smirkCornerY - 19} ${smirkRightX - 7} ${smirkCornerY - 16}`} />
-              </g>
-            )}
-
-            {/* Lower lip chin line */}
-            <path
-              d={`M 232 ${Math.max(smirkMidY, grinLowerMidY) + 12} Q 250 ${Math.max(smirkMidY, grinLowerMidY) + 18} 268 ${Math.max(smirkMidY, grinLowerMidY) + 12}`}
-              fill="none"
-              stroke="#11130b"
-              strokeWidth="2.8"
+              stroke="#111209"
+              strokeWidth="2.2"
               strokeLinecap="round"
             />
           </g>
