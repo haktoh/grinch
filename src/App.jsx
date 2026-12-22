@@ -20,6 +20,7 @@ export default function App() {
   const [showConfig, setShowConfig] = useState(false);
   const [showEmergency, setShowEmergency] = useState(false);
 
+  const [mood, setMood] = useState('mocking');
   const [subtitle, setSubtitle] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [isThinking, setIsThinking] = useState(false);
@@ -72,6 +73,7 @@ export default function App() {
       return;
     }
     setStarted(true);
+    setMood('mocking');
     setSubtitle(INITIAL_GREETING);
     setHistory([{ role: 'model', text: INITIAL_GREETING }]);
     await speak(INITIAL_GREETING, settings);
@@ -92,6 +94,7 @@ export default function App() {
     const next = unlockedCount + 1;
     setUnlockedCount(next);
     setAttemptsOnCurrent(0);
+    setMood('defeated');
     showUnlockBanner(next);
 
     const line =
@@ -165,6 +168,7 @@ export default function App() {
         attemptsOnCurrentGift: attemptsOnCurrent,
       });
 
+      setMood(response.mood);
       setSubtitle(response.reply);
 
       const newHistory = [
@@ -230,6 +234,7 @@ export default function App() {
         <main className="game-layout">
           <section className="stage-column">
             <GrinchStage
+              mood={mood}
               level={level}
               isSpeaking={isSpeaking}
               isRecording={isRecording}
