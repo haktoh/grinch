@@ -193,13 +193,31 @@ export async function askGrinch({
 }
 
 /**
- * Generates expressive Grinch speech using Gemini TTS (returns WAV ArrayBuffer),
+ * Checks whether raw bytes already start with a RIFF/WAV, ID3/MP3, or OGG header
+ * so we never double-wrap an already encoded audio file in a WAV header.
+ */
+function hasAudioContainerHeader(bytes) {
+  if (!bytes || bytes.length < 4) return false;
+  // RIFF (WAV)
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return true;
+  // ID3 (MP3)
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
+  // MP3 frame sync
+  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return true;
+  // OggS
+  if (bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) return true;
+  return false;
+}
+
+/**
+ * Generates expressive Grinch speech using Gemini TTS (returns WAV/audio ArrayBuffer),
  * automatically falling back through TTS_MODEL_FALLBACKS if one hits a limit or error.
  */
 export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib' }) {
   if (!apiKey) throw new Error('Sin API Key para Gemini TTS');
 
-  const prompt = `Lee el siguiente diálogo en español de España actuando como el Grinch: voz grave, algo rasposa, teatral, sarcástica, picón y muy expresiva (sin añadir ni cambiar palabras):\n\n"${text}"`;
+  const prompt = String(text || '').trim();
+  if (!prompt) throw new Error('Texto vacío para TTS');
 
   const body = {
     contents: [{ parts: [{ text: prompt }] }],
@@ -230,28 +248,34 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
-        console.warn(`Modelo TTS ${ttsModel} falló (${res.status}), probando respaldo...`, errText.slice(0, 140));
-        lastError = new Error(`Gemini TTS error (${ttsModel} / ${res.status}): ${errText.slice(0, 140)}`);
+        console.warn(`Modelo TTS ${ttsModel} falló (${res.status}), probando respaldo...`, errText.slice(0, 180));
+        lastError = new Error(`TTS ${ttsModel} (${res.status})`);
         continue;
       }
 
       const data = await res.json();
       const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
       if (!part) {
-        lastError = new Error(`Gemini TTS (${ttsModel}) no devolvió audio.`);
+        lastError = new Error(`TTS ${ttsModel} sin audio`);
         continue;
       }
 
       const mime = part.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
-      const pcmBytes = base64ToUint8Array(part.inlineData.data);
+      const bytes = base64ToUint8Array(part.inlineData.data);
 
-      if (mime.toLowerCase().includes('wav') || mime.toLowerCase().includes('mp3') || mime.toLowerCase().includes('mpeg')) {
-        return pcmBytes.buffer;
+      // Avoid double-wrapping if the model already returned WAV/MP3/OGG (e.g. gemini-3.8-flash-tts returns WAV)
+      if (
+        hasAudioContainerHeader(bytes) ||
+        mime.toLowerCase().includes('wav') ||
+        mime.toLowerCase().includes('mp3') ||
+        mime.toLowerCase().includes('mpeg')
+      ) {
+        return { buffer: bytes.buffer, mimeType: mime.includes('mp3') || mime.includes('mpeg') ? 'audio/mpeg' : 'audio/wav' };
       }
 
       const rateMatch = mime.match(/rate=(\d+)/i);
       const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
-      return pcm16ToWavArrayBuffer(pcmBytes, sampleRate, 1);
+      return { buffer: pcm16ToWavArrayBuffer(bytes, sampleRate, 1), mimeType: 'audio/wav' };
     } catch (err) {
       console.warn(`Error con modelo TTS ${ttsModel}, probando respaldo...`, err);
       lastError = err;
