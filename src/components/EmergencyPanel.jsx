@@ -1,0 +1,74 @@
+import React from 'react';
+
+export function EmergencyPanel({
+  unlockedCount,
+  onForceUnlock,
+  onOpenConfig,
+  onReplayLast,
+  onReset,
+  onClose,
+}) {
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="emergency-title">
+      <div className="modal-card emergency-card">
+        <div className="modal-header">
+          <h2 id="emergency-title">Panel secreto de Héctor</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Cerrar">
+            ✕
+          </button>
+        </div>
+
+        <p className="emergency-desc">
+          Desbloqueados: <strong>{unlockedCount} / 4</strong>. Úsalo si el Grinch se pone cabezota o falla el micro.
+        </p>
+
+        <div className="emergency-actions">
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={unlockedCount >= 4}
+            onClick={() => {
+              onForceUnlock();
+              onClose();
+            }}
+          >
+            Forzar desbloqueo #{Math.min(4, unlockedCount + 1)}
+          </button>
+
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              onReplayLast();
+              onClose();
+            }}
+          >
+            Repetir última frase del Grinch
+          </button>
+
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              onClose();
+              onOpenConfig();
+            }}
+          >
+            Configuración (API Key / Voz)
+          </button>
+
+          <button
+            type="button"
+            className="btn-danger"
+            onClick={() => {
+              onReset();
+              onClose();
+            }}
+          >
+            Reiniciar juicio desde cero
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

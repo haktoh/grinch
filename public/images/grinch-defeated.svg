@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#1d3b32"/>
+      <stop offset="55%" stop-color="#10232b"/>
+      <stop offset="100%" stop-color="#09131a"/>
+    </radialGradient>
+    <radialGradient id="warmGlow" cx="50%" cy="40%" r="45%">
+      <stop offset="0%" stop-color="#f7c85c" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#f7c85c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fur" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#87c837"/>
+      <stop offset="60%" stop-color="#62a322"/>
+      <stop offset="100%" stop-color="#457816"/>
+    </linearGradient>
+    <linearGradient id="furDark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#538d1c"/>
+      <stop offset="100%" stop-color="#355f11"/>
+    </linearGradient>
+    <linearGradient id="coat" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#c92a35"/>
+      <stop offset="100%" stop-color="#7c131d"/>
+    </linearGradient>
+    <linearGradient id="hat" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#d6313c"/>
+      <stop offset="100%" stop-color="#8b1620"/>
+    </linearGradient>
+    <radialGradient id="eyeGlow" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#fff48f"/>
+      <stop offset="65%" stop-color="#f2b705"/>
+      <stop offset="100%" stop-color="#c97a00"/>
+    </radialGradient>
+    <linearGradient id="fluff" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fffaf2"/>
+      <stop offset="100%" stop-color="#dcd2c2"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="800" height="800" fill="url(#bg)"/>
+  <circle cx="400" cy="340" r="340" fill="url(#warmGlow)"/>
+  <circle cx="115" cy="145" r="24" fill="#ffd166" opacity="0.16"/>
+  <circle cx="690" cy="170" r="30" fill="#ffd166" opacity="0.14"/>
+  <circle cx="155" cy="540" r="20" fill="#ff9f43" opacity="0.12"/>
+  <circle cx="650" cy="495" r="26" fill="#ffd166" opacity="0.13"/>
+  <circle cx="240" cy="95" r="10" fill="#fff3c4" opacity="0.3"/>
+  <circle cx="575" cy="115" r="12" fill="#fff3c4" opacity="0.28"/>
+
+  <!-- Santa coat shoulders -->
+  <path d="M135 800 C150 645 255 570 400 570 C545 570 650 645 665 800 Z" fill="url(#coat)"/>
+  <path d="M368 625 L432 625 L438 800 L362 800 Z" fill="url(#fluff)"/>
+  <path d="M210 605 C215 550 285 540 325 568 C355 545 445 545 475 568 C515 540 585 550 590 605 C570 640 510 642 470 622 C435 650 365 650 330 622 C290 642 230 640 210 605 Z" fill="url(#fluff)"/>
+
+  <!-- Neck -->
+  <path d="M342 515 L458 515 L468 595 C430 618 370 618 332 595 Z" fill="url(#furDark)"/>
+
+  <!-- Head (identical geometry) -->
+  <path d="M400 185
+           C465 185 512 240 518 315
+           C524 358 560 398 588 430
+           C565 442 548 446 540 448
+           C562 472 572 488 575 504
+           C546 510 520 508 504 504
+           C482 548 446 575 400 575
+           C354 575 318 548 296 504
+           C280 508 254 510 225 504
+           C228 488 238 472 260 448
+           C252 446 235 442 212 430
+           C240 398 276 358 282 315
+           C288 240 335 185 400 185 Z"
+        fill="url(#fur)" stroke="#2e540f" stroke-width="4" stroke-linejoin="round"/>
+
+  <!-- Eyes (resigned half-closed droop) -->
+  <g id="eyes">
+    <path d="M306 346 C332 332 368 338 382 356 C358 372 324 368 306 346 Z" fill="url(#eyeGlow)" stroke="#28460e" stroke-width="3.5"/>
+    <path d="M494 346 C468 332 432 338 418 356 C442 372 476 368 494 346 Z" fill="url(#eyeGlow)" stroke="#28460e" stroke-width="3.5"/>
+    <!-- Heavy eyelids -->
+    <path d="M304 342 C332 332 366 336 383 352" fill="none" stroke="#457816" stroke-width="9" stroke-linecap="round"/>
+    <path d="M496 342 C468 332 434 336 417 352" fill="none" stroke="#457816" stroke-width="9" stroke-linecap="round"/>
+    <!-- Pupils looking slightly down/side -->
+    <ellipse cx="348" cy="353" rx="9" ry="9" fill="#1e2d0b"/>
+    <ellipse cx="444" cy="353" rx="9" ry="9" fill="#1e2d0b"/>
+    <circle cx="350" cy="350" r="2.8" fill="#fffdf0"/>
+    <circle cx="446" cy="350" r="2.8" fill="#fffdf0"/>
+    <!-- Sad/resigned brows -->
+    <path d="M294 336 C322 324 352 314 382 308" fill="none" stroke="#26470c" stroke-width="13" stroke-linecap="round"/>
+    <path d="M506 336 C478 324 448 314 418 308" fill="none" stroke="#26470c" stroke-width="13" stroke-linecap="round"/>
+  </g>
+
+  <!-- Sweat drop (comic resignation) -->
+  <path d="M522 318 C536 344 536 356 522 356 C508 356 508 344 522 318 Z" fill="#89d4ff" opacity="0.85"/>
+
+  <!-- Nose -->
+  <path d="M382 396 C388 380 412 380 418 396 C416 412 405 420 400 420 C395 420 384 412 382 396 Z" fill="#2c5310"/>
+  <ellipse cx="395" cy="392" rx="5" ry="3" fill="#5e9c28" opacity="0.7"/>
+  <path d="M400 420 L400 454" stroke="#355f11" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- MOUTH: Grumpy defeated frown -->
+  <path d="M312 486 C355 452 445 452 488 486" fill="none" stroke="#1f3b0a" stroke-width="7" stroke-linecap="round"/>
+  <path d="M304 494 C310 486 318 482 326 482" fill="none" stroke="#2c5310" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M496 494 C490 486 482 482 474 482" fill="none" stroke="#2c5310" stroke-width="4.5" stroke-linecap="round"/>
+
+  <!-- Classic tilted Santa Hat -->
+  <path d="M250 262 C270 150 375 95 490 120 C565 136 620 195 636 282 C588 242 532 214 480 218 C400 224 315 245 250 262 Z"
+        fill="url(#hat)" stroke="#6a0f17" stroke-width="3.5"/>
+  <path d="M236 270 C248 228 310 212 365 216 C420 202 488 206 534 232 C558 246 566 276 542 292 C480 272 340 272 260 296 C240 298 230 286 236 270 Z"
+        fill="url(#fluff)" stroke="#c7bba8" stroke-width="3"/>
+  <circle cx="638" cy="296" r="36" fill="url(#fluff)" stroke="#c7bba8" stroke-width="3"/>
+</svg>

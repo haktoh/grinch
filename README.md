@@ -1,0 +1,37 @@
+# 🎄 El Juicio del Grinch — Especial Día de Reyes
+
+App web interactiva pensada para **iPad (Safari iOS/iPadOS)** donde **Sari** habla por voz con el Grinch para desbloquear 4 regalos físicos numerados del 1 al 4 el Día de Reyes.
+
+Toda la documentación y las decisiones de diseño están en [DISENO_GRINCH.md](./DISENO_GRINCH.md).
+
+## Requisitos
+
+- Node.js 18+
+- Una API Key gratuita de **Google Gemini** (`https://aistudio.google.com/apikey`)
+
+## Probar en local
+
+```bash
+npm install
+cp .env.example .env
+# Rellena VITE_GEMINI_API_KEY en .env (opcional: también puedes meterla en el iPad)
+npm run dev
+```
+
+> **Nota para iPad:** Safari bloquea el micrófono en `http://192.168.x.x`. Para probarlo en el iPad con micrófono real, súbelo a **Vercel** (gratis, con HTTPS automático) o usa un túnel HTTPS (`cloudflared tunnel`).
+
+## Desplegar en Vercel (2 minutos)
+
+1. Ve a [vercel.com](https://vercel.com) e importa el repo `haktoh/grinch`.
+2. En **Environment Variables**, añade:
+   - `VITE_GEMINI_API_KEY` = tu clave de Gemini
+   - *(Opcional)* `VITE_GEMINI_TTS_VOICE` = `Algenib` (o `Charon`, `Fenrir`, `Orus`)
+3. Pulsa **Deploy**.
+4. Abre la URL HTTPS desde Safari en el iPad. Puedes usar *"Compartir → Añadir a pantalla de inicio"* para que vaya a pantalla completa como una app.
+
+## Panel secreto de emergencia
+
+Haz **3 toques rápidos en la esquina superior izquierda** para:
+- Desbloquear el siguiente regalo manualmente si el Grinch se pone cabezota o falla el micro.
+- Abrir la configuración (API Key, voz de TTS, sensibilidad de lip-sync).
+- Reiniciar la partida.
