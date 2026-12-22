@@ -10,7 +10,6 @@ import { useLipSync } from './hooks/useLipSync';
 import { useRecorder } from './hooks/useRecorder';
 import { SnowCanvas } from './components/SnowCanvas';
 import { GrinchStage } from './components/GrinchStage';
-import { GrinchCartoon } from './components/GrinchCartoon';
 import { GiftLocks } from './components/GiftLocks';
 import { ConfigModal } from './components/ConfigModal';
 import { EmergencyPanel } from './components/EmergencyPanel';
@@ -213,7 +212,7 @@ export default function App() {
       {!started ? (
         <main className="welcome-screen">
           <div className="welcome-portrait">
-            <GrinchCartoon mood="mocking" />
+            <img src="/images/grinch-grin.jpg" alt="El Grinch" draggable={false} />
           </div>
           <h1 className="welcome-title">El Grinch</h1>
           <p className="welcome-subtitle">
