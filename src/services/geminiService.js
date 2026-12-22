@@ -209,9 +209,13 @@ function hasAudioContainerHeader(bytes) {
   return false;
 }
 
+const GRINCH_VOICE_STYLE =
+  'Strong European Castilian Spanish (Spain, Madrid) accent with clear c/z distinción pronunciation (/θ/), NOT Latin American and NOT neutral. Deep, raspy, gravelly, theatrical, grumpy, sarcastic and mischievous villain voice like the classic Grinch, slightly growling with smug amusement and dramatic pauses.';
+
 /**
  * Generates expressive Grinch speech using Gemini TTS (returns WAV/audio ArrayBuffer),
- * automatically falling back through TTS_MODEL_FALLBACKS if one hits a limit or error.
+ * using speechMetadata.style for Castilian Spanish Grinch acting (Gemini 3.8 TTS),
+ * and automatically falling back through TTS_MODEL_FALLBACKS if one fails.
  */
 export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib' }) {
   if (!apiKey) throw new Error('Sin API Key para Gemini TTS');
@@ -219,25 +223,56 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
   const prompt = String(text || '').trim();
   if (!prompt) throw new Error('Texto vacío para TTS');
 
-  const body = {
-    contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: {
-      responseModalities: ['AUDIO'],
-      speechConfig: {
-        voiceConfig: {
-          prebuiltVoiceConfig: {
-            voiceName,
-          },
-        },
-      },
-    },
-  };
-
   let lastError = null;
 
   for (const ttsModel of TTS_MODEL_FALLBACKS) {
+    const isLegacy25 = ttsModel.includes('2.5');
+    const body = isLegacy25
+      ? {
+          contents: [
+            {
+              parts: [
+                {
+                  text: `Lee esto en español de España (acento de Madrid, con ceceo/distinción de c/z, nada neutro ni latino), con voz grave, rasposa, teatral y sarcástica de villano gruñón como el Grinch:\n\n"${prompt}"`,
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
+              },
+            },
+          },
+        }
+      : {
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: prompt,
+                  speechMetadata: {
+                    style: GRINCH_VOICE_STYLE,
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
+              },
+            },
+          },
+        };
+
     try {
-      const res = await fetch(
+      let res = await fetch(
         `${GEMINI_BASE_URL}/${ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
@@ -245,6 +280,22 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
           body: JSON.stringify(body),
         }
       );
+
+      // If a model rejects speechMetadata (400), retry cleanly without it
+      if (!res.ok && res.status === 400 && !isLegacy25) {
+        const plainBody = {
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: body.generationConfig,
+        };
+        res = await fetch(
+          `${GEMINI_BASE_URL}/${ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(plainBody),
+          }
+        );
+      }
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
