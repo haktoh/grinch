@@ -1,4 +1,20 @@
-import { buildSystemPrompt } from '../config/grinchConfig';
+import {
+  buildSystemPrompt,
+  CHAT_MODEL_FALLBACKS,
+  TTS_MODEL_FALLBACKS,
+} from '../config/grinchConfig';
+
+function buildModelQueue(preferredModel, defaults) {
+  const seen = new Set();
+  const list = [];
+  for (const m of [preferredModel, ...defaults]) {
+    if (m && !seen.has(m)) {
+      seen.add(m);
+      list.push(m);
+    }
+  }
+  return list;
+}
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -80,7 +96,7 @@ function parseGrinchJson(rawText, nextGiftNumber) {
  */
 export async function askGrinch({
   apiKey,
-  model = 'gemini-2.5-flash',
+  model = 'gemini-helium',
   audioBlob,
   audioMimeType,
   history,
@@ -138,28 +154,47 @@ export async function askGrinch({
     },
   };
 
-  const res = await fetch(`${GEMINI_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const candidates = buildModelQueue(model, CHAT_MODEL_FALLBACKS);
+  let lastError = null;
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini chat error (${res.status}): ${errText.slice(0, 180)}`);
+  for (const candidateModel of candidates) {
+    try {
+      const res = await fetch(
+        `${GEMINI_BASE_URL}/${candidateModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      );
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.warn(`Modelo de chat ${candidateModel} falló (${res.status}), probando respaldo...`, errText.slice(0, 140));
+        lastError = new Error(`Gemini chat error (${candidateModel} / ${res.status}): ${errText.slice(0, 140)}`);
+        continue;
+      }
+
+      const data = await res.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) {
+        lastError = new Error(`Gemini (${candidateModel}) no devolvió texto.`);
+        continue;
+      }
+
+      return parseGrinchJson(rawText, nextGiftNumber);
+    } catch (err) {
+      console.warn(`Error con modelo de chat ${candidateModel}, probando respaldo...`, err);
+      lastError = err;
+    }
   }
 
-  const data = await res.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    throw new Error('Gemini no devolvió texto en la respuesta.');
-  }
-
-  return parseGrinchJson(rawText, nextGiftNumber);
+  throw lastError || new Error('Todos los modelos de chat fallaron.');
 }
 
 /**
- * Generates expressive Grinch speech using Gemini TTS (returns WAV ArrayBuffer).
+ * Generates expressive Grinch speech using Gemini TTS (returns WAV ArrayBuffer),
+ * automatically falling back through TTS_MODEL_FALLBACKS if one hits a limit or error.
  */
 export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib' }) {
   if (!apiKey) throw new Error('Sin API Key para Gemini TTS');
@@ -180,34 +215,50 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
     },
   };
 
-  const res = await fetch(
-    `${GEMINI_BASE_URL}/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+  let lastError = null;
+
+  for (const ttsModel of TTS_MODEL_FALLBACKS) {
+    try {
+      const res = await fetch(
+        `${GEMINI_BASE_URL}/${ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      );
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.warn(`Modelo TTS ${ttsModel} falló (${res.status}), probando respaldo...`, errText.slice(0, 140));
+        lastError = new Error(`Gemini TTS error (${ttsModel} / ${res.status}): ${errText.slice(0, 140)}`);
+        continue;
+      }
+
+      const data = await res.json();
+      const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+      if (!part) {
+        lastError = new Error(`Gemini TTS (${ttsModel}) no devolvió audio.`);
+        continue;
+      }
+
+      const mime = part.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
+      const pcmBytes = base64ToUint8Array(part.inlineData.data);
+
+      if (mime.toLowerCase().includes('wav') || mime.toLowerCase().includes('mp3') || mime.toLowerCase().includes('mpeg')) {
+        return pcmBytes.buffer;
+      }
+
+      const rateMatch = mime.match(/rate=(\d+)/i);
+      const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+      return pcm16ToWavArrayBuffer(pcmBytes, sampleRate, 1);
+    } catch (err) {
+      console.warn(`Error con modelo TTS ${ttsModel}, probando respaldo...`, err);
+      lastError = err;
     }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini TTS error (${res.status}): ${errText.slice(0, 160)}`);
   }
 
-  const data = await res.json();
-  const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
-  if (!part) throw new Error('Gemini TTS no devolvió audio.');
-
-  const mime = part.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
-  const pcmBytes = base64ToUint8Array(part.inlineData.data);
-
-  if (mime.toLowerCase().includes('wav') || mime.toLowerCase().includes('mp3') || mime.toLowerCase().includes('mpeg')) {
-    return pcmBytes.buffer;
-  }
-
-  const rateMatch = mime.match(/rate=(\d+)/i);
-  const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
-  return pcm16ToWavArrayBuffer(pcmBytes, sampleRate, 1);
+  throw lastError || new Error('Todos los modelos de Gemini TTS fallaron.');
 }
 
 /**

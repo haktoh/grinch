@@ -2,13 +2,27 @@ export const STORAGE_KEY = 'juicio_grinch_settings_v1';
 
 export const DEFAULT_SETTINGS = {
   geminiApiKey: import.meta.env.VITE_GEMINI_API_KEY || '',
-  chatModel: import.meta.env.VITE_GEMINI_CHAT_MODEL || 'gemini-2.5-flash',
+  chatModel: import.meta.env.VITE_GEMINI_CHAT_MODEL || 'gemini-helium',
   ttsProvider: import.meta.env.VITE_TTS_PROVIDER || 'gemini', // 'gemini' | 'elevenlabs' | 'browser'
   geminiTtsVoice: import.meta.env.VITE_GEMINI_TTS_VOICE || 'Algenib',
   elevenLabsApiKey: import.meta.env.VITE_ELEVENLABS_API_KEY || '',
   elevenLabsVoiceId: import.meta.env.VITE_ELEVENLABS_VOICE_ID || '',
   lipSyncThreshold: 0.045,
 };
+
+// Automatic fallback chains so the app never leaves Sari hanging live
+export const CHAT_MODEL_FALLBACKS = [
+  'gemini-helium',
+  'gemini-4-hydrogen',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+];
+
+export const TTS_MODEL_FALLBACKS = [
+  'gemini-3.8-flash-tts',
+  'gemini-3.8-flash-lite-tts',
+  'gemini-2.5-flash-preview-tts',
+];
 
 export const GEMINI_TTS_VOICES = [
   { id: 'Algenib', label: 'Algenib (Grave y rasposa — recomendada)' },

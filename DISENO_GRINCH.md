@@ -61,14 +61,16 @@ En cualquier momento, Héctor tiene un **botón secreto de emergencia**: triple 
 
 ---
 
-## 5. Voz del Grinch (TTS) y por qué funciona gratis con Gemini
+## 5. Modelos, respaldo automático y voz del Grinch (TTS)
 
-- **¿Se puede poner voz de Grinch con Gemini?** **Sí, bastante conseguida.** El modelo `gemini-2.5-flash-preview-tts` permite:
+- **Chat (escuchar a Sari → JSON):** empieza por **`gemini-helium`** (gratis en Google AI Studio). Si algún modelo falla o alcanza límite, salta automáticamente al siguiente en cadena:
+  `gemini-helium` → `gemini-4-hydrogen` → `gemini-2.5-flash` → `gemini-2.5-flash-lite`.
+- **¿Se puede poner voz de Grinch con Gemini?** **Sí, bastante conseguida.** La app usa **`gemini-3.8-flash-tts`** (con respaldo automático a `gemini-3.8-flash-lite-tts` y `gemini-2.5-flash-preview-tts`), que permite:
   1. Elegir una voz masculina grave/áspera (`Algenib`, `Charon`, `Fenrir` u `Orus`).
   2. Pasarle una **instrucción de estilo en lenguaje natural** junto al texto: *"Lee esto en español de España como un villano gruñón, sarcástico, teatral y con voz grave, rasposa y pícara, al estilo del Grinch"*.
 - **Nota técnica importante para iPad Safari:** Gemini TTS devuelve audio PCM crudo (`audio/L16;rate=24000`). La app le añade automáticamente una cabecera **WAV (44 bytes)** en memoria para que Safari en iPad lo reproduzca sin fallos y lo pase por el `AnalyserNode` para mover la boca del personaje.
-- **Fallbacks:**
-  - Si falla Gemini TTS, cae automáticamente a `window.speechSynthesis` en español con tono grave (`pitch` reducido) y simulación de lip-sync.
+- **Fallbacks finales:**
+  - Si fallan todos los modelos de Gemini TTS, cae automáticamente a `window.speechSynthesis` en español con tono grave (`pitch` reducido) y simulación de lip-sync.
   - Además queda preparado `VITE_TTS_PROVIDER=elevenlabs` por si en algún momento se quiere probar con la cuenta gratuita de ElevenLabs (~10.000 caracteres/mes).
 
 ---
