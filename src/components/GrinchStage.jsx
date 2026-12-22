@@ -1,18 +1,14 @@
 import React, { useEffect, useState } from 'react';
 
 /**
- * Authentic 1966 Chuck Jones Grinch PNGTuber stage using the user's two
- * crisp matching blue-background frames:
- *  - /images/grinch-idle.jpg (skeptical / grumpy / listening)
- *  - /images/grinch-grin.jpg (legendary 1966 evil grin)
- *
- * ZERO fake SVG mouth. Real, snappy, audio-reactive PNGTuber hop + squash/stretch
- * + subtle mischievous tilt synced directly to the Grinch's voice amplitude.
+ * Authentic 1966 Chuck Jones Grinch PNGTuber stage.
+ * Renders both matching HD blue-background frames stacked together and
+ * cross-fades smoothly between them (no harsh cuts or cropping).
  */
 export function GrinchStage({ mood = 'grumpy', level = 0, isSpeaking, isRecording, isThinking }) {
   const [showGrin, setShowGrin] = useState(false);
 
-  // Show the legendary evil grin when mocking, during peak punchlines, or periodically while idle
+  // Smoothly cross-fade into the legendary evil grin on mocking turns or periodically while idle
   useEffect(() => {
     if (mood === 'defeated' || isRecording) {
       setShowGrin(false);
@@ -24,16 +20,14 @@ export function GrinchStage({ mood = 'grumpy', level = 0, isSpeaking, isRecordin
     let loop;
 
     if (mood === 'mocking' && isSpeaking) {
-      // Flash the iconic grin while delivering a sarcastic line
       setShowGrin(true);
     } else if (mood === 'mocking' && !isSpeaking) {
-      // Hold the smug grin for a moment after speaking, then settle back
-      t1 = setTimeout(() => setShowGrin(true), 250);
+      t1 = setTimeout(() => setShowGrin(true), 200);
       t2 = setTimeout(() => setShowGrin(false), 3800);
     } else if (!isSpeaking) {
       loop = setInterval(() => {
         setShowGrin(true);
-        t2 = setTimeout(() => setShowGrin(false), 2600);
+        t2 = setTimeout(() => setShowGrin(false), 2800);
       }, 7200);
     } else {
       setShowGrin(false);
@@ -46,43 +40,44 @@ export function GrinchStage({ mood = 'grumpy', level = 0, isSpeaking, isRecordin
     };
   }, [mood, isSpeaking, isRecording]);
 
-  const activeSrc = showGrin ? '/images/grinch-grin.jpg' : '/images/grinch-idle.jpg';
+  // Smooth, natural PNGTuber voice motion synced to audio amplitude
+  const amp = isSpeaking ? Math.min(1, level * 1.15) : 0;
+  const translateY = isSpeaking ? -(amp * 9) : 0;
+  const scaleX = isSpeaking ? 1 - amp * 0.015 : 1;
+  const scaleY = isSpeaking ? 1 + amp * 0.028 : 1;
+  const tilt = isSpeaking ? (showGrin ? -1.1 : 0.9) * amp : showGrin ? -0.6 : 0;
 
-  // Classic crisp PNGTuber voice bounce (hop + subtle squash & stretch)
-  const amp = isSpeaking ? Math.min(1, level * 1.25) : 0;
-  const translateY = isSpeaking ? -(amp * 11) : 0;
-  const scaleX = isSpeaking ? 1 - amp * 0.022 : 1;
-  const scaleY = isSpeaking ? 1 + amp * 0.036 : 1;
-  const tilt = isSpeaking ? (showGrin ? -1.4 : 1.1) * amp : showGrin ? -0.8 : 0;
+  const motionStyle = {
+    transform: `translateY(${translateY.toFixed(1)}px) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)}) rotate(${tilt.toFixed(2)}deg)`,
+  };
 
   return (
     <div className="grinch-stage">
       <div
-        className={[
-          'grinch-frame',
-          isSpeaking ? 'is-speaking' : '',
-          isRecording ? 'is-listening' : '',
-          showGrin ? 'is-grinning' : '',
-        ]
-          .filter(Boolean)
-          .join(' ')}
+        className={['grinch-frame', isRecording ? 'is-listening' : ''].filter(Boolean).join(' ')}
         style={{
           boxShadow: isRecording
             ? '0 0 0 3px rgba(150, 232, 24, 0.85), 0 24px 60px rgba(0, 0, 0, 0.72)'
             : isSpeaking
-            ? `0 0 ${Math.round(35 + amp * 35)}px rgba(15, 118, 255, ${(0.35 + amp * 0.35).toFixed(2)}), 0 24px 60px rgba(0, 0, 0, 0.72)`
+            ? `0 0 ${Math.round(32 + amp * 32)}px rgba(15, 118, 255, ${(0.32 + amp * 0.34).toFixed(2)}), 0 24px 60px rgba(0, 0, 0, 0.72)`
             : '0 22px 58px rgba(0, 0, 0, 0.68)',
         }}
       >
+        {/* Stacked frames for smooth CSS cross-fade (no abrupt jump!) */}
         <img
-          key={activeSrc}
-          src={activeSrc}
+          src="/images/grinch-idle.jpg"
           alt="El Grinch"
-          className="grinch-portrait grinch-swap"
+          className="grinch-portrait grinch-layer"
           draggable={false}
-          style={{
-            transform: `translateY(${translateY.toFixed(1)}px) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)}) rotate(${tilt.toFixed(2)}deg)`,
-          }}
+          style={{ ...motionStyle, opacity: showGrin ? 0 : 1 }}
+        />
+        <img
+          src="/images/grinch-grin.jpg"
+          alt=""
+          aria-hidden="true"
+          className="grinch-portrait grinch-layer"
+          draggable={false}
+          style={{ ...motionStyle, opacity: showGrin ? 1 : 0 }}
         />
       </div>
 
