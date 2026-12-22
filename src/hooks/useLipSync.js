@@ -146,6 +146,7 @@ export function useLipSync() {
           sourceRef.current = source;
 
           const dataArray = new Uint8Array(analyser.frequencyBinCount);
+          let smoothLevel = 0;
           setIsSpeaking(true);
 
           const tick = () => {
@@ -156,7 +157,11 @@ export function useLipSync() {
               sum += norm * norm;
             }
             const rms = Math.sqrt(sum / dataArray.length);
-            setLevel(Math.min(1, rms * 3.8));
+            const target = Math.min(1, rms * 3.6);
+            // Smooth asymmetric envelope: snappy open on syllables, natural close between words
+            const alpha = target > smoothLevel ? 0.44 : 0.22;
+            smoothLevel += (target - smoothLevel) * alpha;
+            setLevel(smoothLevel);
             rafRef.current = requestAnimationFrame(tick);
           };
 
