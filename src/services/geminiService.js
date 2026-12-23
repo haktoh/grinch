@@ -39,6 +39,30 @@ function buildModelQueue(preferredModel, defaults, cachedModel) {
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
+/**
+ * Calls Gemini either directly (when a manual browser apiKey is provided)
+ * or via the secure Vercel serverless proxy (/api/gemini) where GEMINI_API_KEY
+ * stays 100% private on the server.
+ */
+async function callGeminiGenerateContent(model, payload, apiKey) {
+  if (apiKey) {
+    return fetch(
+      `${GEMINI_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  return fetch('/api/gemini', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, payload }),
+  });
+}
+
 export function blobToBase64(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -159,10 +183,6 @@ export async function askGrinch({
   nextGiftNumber,
   attemptsOnCurrentGift,
 }) {
-  if (!apiKey) {
-    throw new Error('Falta la API Key de Gemini. Configúrala antes de empezar.');
-  }
-
   const t0 = performance.now();
   const audioBase64 = await blobToBase64(audioBlob);
   const cleanMime = (audioMimeType || 'audio/mp4').split(';')[0];
@@ -226,49 +246,36 @@ export async function askGrinch({
     };
 
     try {
-      let res = await fetch(
-        `${GEMINI_BASE_URL}/${candidateModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        }
-      );
+      let res = await callGeminiGenerateContent(candidateModel, body, apiKey);
 
       // If a model rejects 'minimal' (400), retry with 'low' before dropping thinkingConfig
       if (!res.ok && res.status === 400 && !candidateModel.includes('2.5')) {
         attempts += 1;
-        res = await fetch(
-          `${GEMINI_BASE_URL}/${candidateModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        res = await callGeminiGenerateContent(
+          candidateModel,
           {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              systemInstruction,
-              contents,
-              generationConfig: {
-                ...baseGenerationConfig,
-                thinkingConfig: { thinkingLevel: 'low' },
-              },
-            }),
-          }
+            systemInstruction,
+            contents,
+            generationConfig: {
+              ...baseGenerationConfig,
+              thinkingConfig: { thinkingLevel: 'low' },
+            },
+          },
+          apiKey
         );
       }
 
       // If still 400, retry cleanly without thinkingConfig
       if (!res.ok && res.status === 400) {
         attempts += 1;
-        res = await fetch(
-          `${GEMINI_BASE_URL}/${candidateModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        res = await callGeminiGenerateContent(
+          candidateModel,
           {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              systemInstruction,
-              contents,
-              generationConfig: baseGenerationConfig,
-            }),
-          }
+            systemInstruction,
+            contents,
+            generationConfig: baseGenerationConfig,
+          },
+          apiKey
         );
       }
 
@@ -409,8 +416,6 @@ function buildTtsPayload(ttsModel, prompt, voiceName, mode) {
  * caching the working model & payload mode so turns 2+ never waste 400/404 round-trips.
  */
 export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib' }) {
-  if (!apiKey) throw new Error('Sin API Key para Gemini TTS');
-
   const prompt = String(text || '').trim();
   if (!prompt) throw new Error('Texto vacío para TTS');
 
@@ -434,14 +439,7 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
       const body = buildTtsPayload(ttsModel, prompt, voiceName, mode);
 
       try {
-        const res = await fetch(
-          `${GEMINI_BASE_URL}/${ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-          }
-        );
+        const res = await callGeminiGenerateContent(ttsModel, body, apiKey);
 
         if (!res.ok) {
           const errText = await res.text().catch(() => '');

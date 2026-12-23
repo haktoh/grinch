@@ -29,16 +29,15 @@ export function ConfigModal({ settings, onSave, onClose, required = false }) {
 
         <form onSubmit={handleSubmit} className="config-form">
           <label className="field">
-            <span>API Key de Gemini (obligatoria)</span>
+            <span>API Key de Gemini (opcional si está en Vercel)</span>
             <input
               type="password"
               value={draft.geminiApiKey}
               onChange={(e) => setDraft({ ...draft, geminiApiKey: e.target.value })}
-              placeholder="AIza..."
-              required
+              placeholder="Vacío = usar clave secreta del servidor"
               autoComplete="off"
             />
-            <small>Se guarda solo en este iPad (localStorage).</small>
+            <small>Déjalo vacío para usar la variable secreta GEMINI_API_KEY de Vercel.</small>
           </label>
 
           <label className="field">

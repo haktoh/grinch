@@ -186,10 +186,6 @@ export default function App() {
 
   const handleWakeUp = async () => {
     await ensureAudioContext();
-    if (!settings.geminiApiKey) {
-      setShowConfig(true);
-      return;
-    }
     setStarted(true);
     setMood('mocking');
     setSubtitle(INITIAL_GREETING);
@@ -321,12 +317,6 @@ export default function App() {
           <button type="button" className="wake-btn" onClick={handleWakeUp}>
             Empezar
           </button>
-
-          {needsApiKey && (
-            <button type="button" className="link-btn" onClick={() => setShowConfig(true)}>
-              Configurar API Key
-            </button>
-          )}
         </main>
       ) : (
         <main className="game-layout">

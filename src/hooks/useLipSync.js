@@ -252,17 +252,13 @@ export function useLipSync() {
           return;
         }
 
-        if (settings.geminiApiKey) {
-          const { buffer, mimeType } = await synthesizeWithGemini({
-            apiKey: settings.geminiApiKey,
-            text,
-            voiceName: settings.geminiTtsVoice || 'Algenib',
-          });
-          await playAudioBuffer(buffer, mimeType);
-          return;
-        }
-
-        throw new Error('Sin clave TTS configurada');
+        const { buffer, mimeType } = await synthesizeWithGemini({
+          apiKey: settings.geminiApiKey,
+          text,
+          voiceName: settings.geminiTtsVoice || 'Algenib',
+        });
+        await playAudioBuffer(buffer, mimeType);
+        return;
       } catch (err) {
         const msg = err?.message || 'Error desconocido en TTS';
         console.warn('TTS falló, usando voz del navegador como fallback:', err);
