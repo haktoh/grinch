@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  GRINCH_REACTIONS,
   INITIAL_GREETING,
   loadSettings,
   saveSettings,
@@ -60,9 +59,6 @@ export default function App() {
 
   const recorderRef = useRef(null);
   const preloadedIntroRef = useRef({ key: '', audio: null });
-  const reactionCacheRef = useRef([]);
-  const reactionIndexRef = useRef(0);
-  const reactionLoadingRef = useRef(false);
 
   // Pre-load INITIAL_GREETING while on the welcome screen so tapping "Empezar" is instant (0s)
   // if the user pauses on the title screen; if tapped immediately, we stream instead of blocking!
@@ -85,30 +81,6 @@ export default function App() {
       })
       .catch(() => {});
   }, [started, settings.ttsProvider, settings.geminiTtsModel, settings.geminiTtsVoice, settings.geminiApiKey]);
-
-  // Lazily warm up short 1s Grinch reaction grunts in the background (reused across turns)
-  const warmUpReactions = useCallback(() => {
-    const s = settingsRef.current;
-    if ((s.ttsProvider || 'gemini') !== 'gemini' || reactionLoadingRef.current) return;
-    if (reactionCacheRef.current.length >= GRINCH_REACTIONS.length) return;
-    reactionLoadingRef.current = true;
-
-    const nextIdx = reactionCacheRef.current.length;
-    const phrase = GRINCH_REACTIONS[nextIdx];
-    synthesizeWithGemini({
-      apiKey: s.geminiApiKey,
-      text: phrase,
-      voiceName: s.geminiTtsVoice || 'Algenib',
-      ttsModel: s.geminiTtsModel || 'gemini-3.8-flash-tts',
-    })
-      .then((audio) => {
-        if (audio) reactionCacheRef.current.push(audio);
-      })
-      .catch(() => {})
-      .finally(() => {
-        reactionLoadingRef.current = false;
-      });
-  }, []);
 
   const showUnlockBanner = useCallback(
     (giftNum) => {
@@ -147,9 +119,7 @@ export default function App() {
       let unlockedNow = false;
 
       try {
-        // Fire Gemini chat immediately AND play a cached 1s Grinch reaction grunt in parallel
-        // so there is zero awkward silence while the real reply generates
-        const askPromise = askGrinch({
+        const response = await askGrinch({
           apiKey: currentSettings.geminiApiKey,
           model: currentSettings.chatModel,
           audioBlob: result.blob,
@@ -158,16 +128,6 @@ export default function App() {
           nextGiftNumber,
           attemptsOnCurrentGift: attemptsRef.current,
         });
-
-        let reactionPromise = Promise.resolve();
-        if (reactionCacheRef.current.length > 0) {
-          const cachedReaction =
-            reactionCacheRef.current[reactionIndexRef.current % reactionCacheRef.current.length];
-          reactionIndexRef.current += 1;
-          reactionPromise = playCachedAudio(cachedReaction).catch(() => {});
-        }
-
-        const [response] = await Promise.all([askPromise, reactionPromise]);
 
         setMood(response.mood);
         setSubtitle(response.reply);
@@ -192,8 +152,6 @@ export default function App() {
 
         // Stream the real Grinch reply immediately
         await speak(response.reply, currentSettings);
-        // Quietly cache one more reaction grunt for variety on future turns
-        warmUpReactions();
       } catch (err) {
         console.error(err);
         setErrorMsg('Vaya, el Grinch se ha atragantado con un trozo de carbón. Inténtalo de nuevo.');
@@ -205,7 +163,7 @@ export default function App() {
         }
       }
     },
-    [audioCtxRef, showUnlockBanner, speak, playCachedAudio, warmUpReactions, scheduleResumeMic]
+    [audioCtxRef, showUnlockBanner, speak, scheduleResumeMic]
   );
 
   const {
@@ -241,8 +199,6 @@ export default function App() {
   const handleSaveSettings = (next) => {
     setSettings(next);
     saveSettings(next);
-    // Clear cached reaction grunts if voice/model changed
-    reactionCacheRef.current = [];
     preloadedIntroRef.current = { key: '', audio: null };
     setShowConfig(false);
     setErrorMsg('');
@@ -266,9 +222,6 @@ export default function App() {
     setMood('mocking');
     setSubtitle(INITIAL_GREETING);
     setHistory([{ role: 'model', text: INITIAL_GREETING }]);
-
-    // Pre-cache first 1s reaction grunt in the background so Turn #1 has instant feedback
-    warmUpReactions();
 
     // Use preloaded intro audio ONLY if already finished (0ms!); otherwise stream immediately!
     if ((settings.ttsProvider || 'gemini') === 'gemini' && preloadedIntroRef.current.audio) {
