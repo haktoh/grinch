@@ -1,6 +1,7 @@
 import {
   buildSystemPrompt,
   CHAT_MODEL_FALLBACKS,
+  FORBIDDEN_SPOILER_PATTERNS,
   TTS_MODEL_FALLBACKS,
 } from '../config/grinchConfig';
 
@@ -73,25 +74,60 @@ function pcm16ToWavArrayBuffer(pcmBytes, sampleRate = 24000, numChannels = 1) {
   return buffer;
 }
 
+/**
+ * Hard code-level anti-spoiler check so forbidden gift words can NEVER be spoken or shown.
+ */
+function containsForbiddenSpoiler(text) {
+  const normalized = String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return FORBIDDEN_SPOILER_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
 function parseGrinchJson(rawText, nextGiftNumber) {
   let cleaned = String(rawText || '').trim();
   if (cleaned.startsWith('```')) {
     cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
   }
   const parsed = JSON.parse(cleaned);
-  const reply = String(parsed.reply || '').trim() || 'Mmm... no te he oído bien. Repítemelo más alto.';
+  let reply = String(parsed.reply || '').trim() || 'Mmm... no te he oído bien. Repítemelo más alto.';
   const allowedMoods = ['grumpy', 'mocking', 'defeated'];
-  const mood = allowedMoods.includes(parsed.mood) ? parsed.mood : 'grumpy';
+  let mood = allowedMoods.includes(parsed.mood) ? parsed.mood : 'grumpy';
   let unlockGift = Number(parsed.unlock_gift || 0);
+
   // Enforce strict unlock order
   if (unlockGift !== nextGiftNumber) {
     unlockGift = 0;
   }
+
+  // Hard anti-spoiler shield
+  if (containsForbiddenSpoiler(reply)) {
+    console.warn('Filtro antispoiler activado; bloqueando respuesta:', reply);
+    reply =
+      '¡Ja! Ni sueñes que voy a soltar prenda sobre ese paquete, Sari. Cúrrate un poco más tu defensa si quieres verlo abierto.';
+    mood = 'mocking';
+    unlockGift = 0;
+  }
+
   return { reply, mood, unlock_gift: unlockGift };
 }
 
 /**
- * Sends Sari's recorded voice audio + conversation history to Gemini 2.5 Flash
+ * Builds model-appropriate thinkingConfig for low latency:
+ * - Gemini Helium / 4.x / 3.8: thinkingLevel: 'low' (avoids slow default 'high' thinking)
+ * - Legacy Gemini 2.5: thinkingBudget: 0
+ */
+function getThinkingConfig(candidateModel) {
+  const m = String(candidateModel || '').toLowerCase();
+  if (m.includes('2.5')) {
+    return { thinkingBudget: 0 };
+  }
+  return { thinkingLevel: 'low' };
+}
+
+/**
+ * Sends Sari's recorded voice audio + conversation history to Gemini
  * and returns a strict JSON response { reply, mood, unlock_gift }.
  */
 export async function askGrinch({
@@ -112,7 +148,7 @@ export async function askGrinch({
 
   const contents = [];
 
-  for (const turn of history.slice(-14)) {
+  for (const turn of history.slice(-12)) {
     contents.push({
       role: turn.role,
       parts: [{ text: turn.text }],
@@ -134,32 +170,39 @@ export async function askGrinch({
     ],
   });
 
-  const body = {
-    systemInstruction: {
-      parts: [{ text: buildSystemPrompt(nextGiftNumber) }],
-    },
-    contents,
-    generationConfig: {
-      temperature: 0.95,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: 'OBJECT',
-        properties: {
-          reply: { type: 'STRING' },
-          mood: { type: 'STRING', enum: ['grumpy', 'mocking', 'defeated'] },
-          unlock_gift: { type: 'INTEGER' },
-        },
-        required: ['reply', 'mood', 'unlock_gift'],
+  const baseGenerationConfig = {
+    temperature: 0.95,
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: 'OBJECT',
+      properties: {
+        reply: { type: 'STRING' },
+        mood: { type: 'STRING', enum: ['grumpy', 'mocking', 'defeated'] },
+        unlock_gift: { type: 'INTEGER' },
       },
+      required: ['reply', 'mood', 'unlock_gift'],
     },
+  };
+
+  const systemInstruction = {
+    parts: [{ text: buildSystemPrompt(nextGiftNumber) }],
   };
 
   const candidates = buildModelQueue(model, CHAT_MODEL_FALLBACKS);
   let lastError = null;
 
   for (const candidateModel of candidates) {
+    const body = {
+      systemInstruction,
+      contents,
+      generationConfig: {
+        ...baseGenerationConfig,
+        thinkingConfig: getThinkingConfig(candidateModel),
+      },
+    };
+
     try {
-      const res = await fetch(
+      let res = await fetch(
         `${GEMINI_BASE_URL}/${candidateModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
@@ -167,6 +210,23 @@ export async function askGrinch({
           body: JSON.stringify(body),
         }
       );
+
+      // If a model rejects thinkingConfig with 400, retry cleanly without it
+      if (!res.ok && res.status === 400) {
+        const plainBody = {
+          systemInstruction,
+          contents,
+          generationConfig: baseGenerationConfig,
+        };
+        res = await fetch(
+          `${GEMINI_BASE_URL}/${candidateModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(plainBody),
+          }
+        );
+      }
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
@@ -176,7 +236,10 @@ export async function askGrinch({
       }
 
       const data = await res.json();
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      // Skip any thought parts and grab the actual JSON text output
+      const textPart = parts.find((p) => typeof p.text === 'string' && !p.thought) || parts.find((p) => typeof p.text === 'string');
+      const rawText = textPart?.text;
       if (!rawText) {
         lastError = new Error(`Gemini (${candidateModel}) no devolvió texto.`);
         continue;

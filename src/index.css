@@ -431,14 +431,20 @@ body,
   transform: scale(0.97);
 }
 
+.talk-btn.is-listening {
+  background: #1b2f17;
+  border-color: rgba(154, 214, 72, 0.72);
+  box-shadow: 0 0 0 4px rgba(154, 214, 72, 0.12), 0 12px 30px rgba(0, 0, 0, 0.55);
+}
+
 .talk-btn.is-recording {
   background: #2d5a1c;
   border-color: var(--grinch-green);
-  box-shadow: 0 0 0 8px rgba(154, 214, 72, 0.18), 0 12px 30px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 8px rgba(154, 214, 72, 0.2), 0 12px 30px rgba(0, 0, 0, 0.55);
 }
 
 .talk-btn.is-thinking {
-  opacity: 0.75;
+  opacity: 0.78;
   cursor: wait;
 }
 
@@ -447,12 +453,25 @@ body,
   height: 12px;
   border-radius: 50%;
   background: var(--grinch-red);
+  transition: transform 0.08s ease-out;
+}
+
+.rec-dot.is-armed {
+  background: var(--grinch-green);
+  box-shadow: 0 0 8px rgba(154, 214, 72, 0.7);
 }
 
 .rec-dot.is-live {
   background: #bfff6c;
-  box-shadow: 0 0 10px #bfff6c;
+  box-shadow: 0 0 12px #bfff6c;
   animation: blinkDot 0.9s ease-in-out infinite;
+}
+
+.secondary-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.15rem;
 }
 
 @keyframes blinkDot {

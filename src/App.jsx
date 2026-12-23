@@ -33,20 +33,23 @@ export default function App() {
 
   const tapTimesRef = useRef([]);
   const bannerTimerRef = useRef(null);
+  const resumeTimerRef = useRef(null);
+  const isBusyRef = useRef(false);
+
+  // Keep fresh refs for async VAD callback
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const unlockedCountRef = useRef(unlockedCount);
+  unlockedCountRef.current = unlockedCount;
+  const attemptsRef = useRef(attemptsOnCurrent);
+  attemptsRef.current = attemptsOnCurrent;
 
   const { audioCtxRef, ensureAudioContext, isSpeaking, level, lastTtsError, speak, stopSpeaking } =
     useLipSync();
-  const { isRecording, startRecording, stopRecording, cancelRecording } = useRecorder();
 
-  const needsApiKey = !settings.geminiApiKey;
-
-  useEffect(() => {
-    return () => {
-      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
-      stopSpeaking();
-      cancelRecording();
-    };
-  }, [stopSpeaking, cancelRecording]);
+  const recorderRef = useRef(null);
 
   const showUnlockBanner = useCallback(
     (giftNum) => {
@@ -60,12 +63,126 @@ export default function App() {
     [audioCtxRef]
   );
 
+  const scheduleResumeMic = useCallback(() => {
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+    // Short tail delay so speaker reverb does not re-trigger VAD
+    resumeTimerRef.current = setTimeout(() => {
+      if (!isBusyRef.current && unlockedCountRef.current < 4) {
+        recorderRef.current?.resumeListening();
+      }
+    }, 300);
+  }, []);
+
+  const handleUtterance = useCallback(
+    async (result) => {
+      if (isBusyRef.current || unlockedCountRef.current >= 4 || !result) return;
+      isBusyRef.current = true;
+      recorderRef.current?.pauseListening();
+      playMicTick(audioCtxRef.current, false);
+      setErrorMsg('');
+      setIsThinking(true);
+
+      const nextGiftNumber = unlockedCountRef.current + 1;
+      const currentHistory = historyRef.current;
+      const currentSettings = settingsRef.current;
+      let unlockedNow = false;
+
+      try {
+        const response = await askGrinch({
+          apiKey: currentSettings.geminiApiKey,
+          model: currentSettings.chatModel,
+          audioBlob: result.blob,
+          audioMimeType: result.mimeType,
+          history: currentHistory,
+          nextGiftNumber,
+          attemptsOnCurrentGift: attemptsRef.current,
+        });
+
+        setMood(response.mood);
+        setSubtitle(response.reply);
+
+        const newHistory = [
+          ...currentHistory,
+          { role: 'user', text: `[Audio hablado por Sari intentando desbloquear el Paquete #${nextGiftNumber}]` },
+          { role: 'model', text: response.reply },
+        ];
+        setHistory(newHistory);
+
+        if (response.unlock_gift === nextGiftNumber) {
+          unlockedNow = true;
+          setUnlockedCount(nextGiftNumber);
+          setAttemptsOnCurrent(0);
+          showUnlockBanner(nextGiftNumber);
+          // Auto-mute mic so Sari can open the physical gift without the Grinch interrupting
+          recorderRef.current?.disableMic();
+        } else {
+          setAttemptsOnCurrent((n) => n + 1);
+        }
+
+        // Keep isThinking true until speak() completes (UI switches to "Hablando..." once isSpeaking is true)
+        await speak(response.reply, currentSettings);
+      } catch (err) {
+        console.error(err);
+        setErrorMsg('Vaya, el Grinch se ha atragantado con un trozo de carbón. Inténtalo de nuevo.');
+      } finally {
+        setIsThinking(false);
+        isBusyRef.current = false;
+        if (!unlockedNow) {
+          scheduleResumeMic();
+        }
+      }
+    },
+    [audioCtxRef, showUnlockBanner, speak, scheduleResumeMic]
+  );
+
+  const {
+    micEnabled,
+    isRecording,
+    micLevel,
+    enableMic,
+    disableMic,
+    pauseListening,
+    resumeListening,
+    forceSendNow,
+  } = useRecorder({ onUtterance: handleUtterance });
+
+  recorderRef.current = {
+    enableMic,
+    disableMic,
+    pauseListening,
+    resumeListening,
+    forceSendNow,
+  };
+
+  const needsApiKey = !settings.geminiApiKey;
+
+  useEffect(() => {
+    return () => {
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+      if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+      stopSpeaking();
+      disableMic();
+    };
+  }, [stopSpeaking, disableMic]);
+
   const handleSaveSettings = (next) => {
     setSettings(next);
     saveSettings(next);
     setShowConfig(false);
     setErrorMsg('');
   };
+
+  const speakSafely = useCallback(
+    async (text, activeSettings) => {
+      pauseListening();
+      try {
+        await speak(text, activeSettings);
+      } finally {
+        scheduleResumeMic();
+      }
+    },
+    [pauseListening, speak, scheduleResumeMic]
+  );
 
   const handleWakeUp = async () => {
     await ensureAudioContext();
@@ -77,7 +194,7 @@ export default function App() {
     setMood('mocking');
     setSubtitle(INITIAL_GREETING);
     setHistory([{ role: 'model', text: INITIAL_GREETING }]);
-    await speak(INITIAL_GREETING, settings);
+    await speakSafely(INITIAL_GREETING, settings);
   };
 
   const handleSecretTap = () => {
@@ -96,21 +213,24 @@ export default function App() {
     setUnlockedCount(next);
     setAttemptsOnCurrent(0);
     setMood('defeated');
+    disableMic();
     showUnlockBanner(next);
 
     const line =
       next < 4
-        ? `Bah, qué pesada... vale, me rindo. Abre el paquete número ${next} de una vez y luego vuelve a hablarme para pelear por el siguiente.`
+        ? `Bah, qué pesada... vale, me rindo. Abre el paquete número ${next} de una vez y cuando termines vuelve a activar el micro para pelear por el siguiente.`
         : '¡Argh, insoportable! Toma el paquete número cuatro. Me has ganado la partida... ¡Felices Reyes, Sari! No te acostumbres.';
 
     setSubtitle(line);
     setHistory((prev) => [...prev, { role: 'model', text: line }]);
-    await speak(line, settings);
-  }, [unlockedCount, showUnlockBanner, speak, settings]);
+    await speakSafely(line, settings);
+  }, [unlockedCount, disableMic, showUnlockBanner, speakSafely, settings]);
 
   const handleReset = () => {
     stopSpeaking();
-    cancelRecording();
+    disableMic();
+    isBusyRef.current = false;
+    setIsThinking(false);
     setUnlockedCount(0);
     setJustUnlocked(0);
     setAttemptsOnCurrent(0);
@@ -118,26 +238,29 @@ export default function App() {
     setHistory([{ role: 'model', text: INITIAL_GREETING }]);
     setSubtitle(INITIAL_GREETING);
     if (started) {
-      speak(INITIAL_GREETING, settings);
+      speakSafely(INITIAL_GREETING, settings);
     }
   };
 
   const handleReplayLast = () => {
-    if (subtitle) {
-      speak(subtitle, settings);
+    if (subtitle && !isBusyRef.current) {
+      speakSafely(subtitle, settings);
     }
   };
 
-  // Tap once to start talking, tap again to stop and send
-  const handleToggleTalk = async () => {
-    if (isThinking || unlockedCount >= 4) return;
+  // Main hands-free mic button:
+  // - If mic OFF -> enable hands-free listening
+  // - If currently recording speech -> send immediately without waiting for silence
+  // - If mic ON & idle listening -> mute/turn off mic
+  const handleMainMicClick = async () => {
+    if (isThinking || isSpeaking || unlockedCount >= 4) return;
     setErrorMsg('');
     await ensureAudioContext();
 
-    if (!isRecording) {
+    if (!micEnabled) {
       stopSpeaking();
       try {
-        const ok = await startRecording();
+        const ok = await enableMic();
         if (ok) {
           playMicTick(audioCtxRef.current, true);
         }
@@ -147,56 +270,30 @@ export default function App() {
       return;
     }
 
-    const result = await stopRecording();
-    playMicTick(audioCtxRef.current, false);
-
-    if (!result) {
-      setErrorMsg('Ha sido demasiado corto. Pulsa, habla y vuelve a pulsar para enviar.');
+    if (isRecording) {
+      forceSendNow();
       return;
     }
 
-    const nextGiftNumber = unlockedCount + 1;
-    setIsThinking(true);
+    disableMic();
+    playMicTick(audioCtxRef.current, false);
+  };
 
-    try {
-      const response = await askGrinch({
-        apiKey: settings.geminiApiKey,
-        model: settings.chatModel,
-        audioBlob: result.blob,
-        audioMimeType: result.mimeType,
-        history,
-        nextGiftNumber,
-        attemptsOnCurrentGift: attemptsOnCurrent,
-      });
-
-      setMood(response.mood);
-      setSubtitle(response.reply);
-
-      const newHistory = [
-        ...history,
-        { role: 'user', text: `[Audio hablado por Sari intentando desbloquear el Paquete #${nextGiftNumber}]` },
-        { role: 'model', text: response.reply },
-      ];
-      setHistory(newHistory);
-
-      if (response.unlock_gift === nextGiftNumber) {
-        setUnlockedCount(nextGiftNumber);
-        setAttemptsOnCurrent(0);
-        showUnlockBanner(nextGiftNumber);
-      } else {
-        setAttemptsOnCurrent((n) => n + 1);
-      }
-
-      setIsThinking(false);
-      await speak(response.reply, settings);
-    } catch (err) {
-      console.error(err);
-      setIsThinking(false);
-      setErrorMsg('Vaya, el Grinch se ha atragantado con un trozo de carbón. Inténtalo de nuevo.');
-    }
+  const handleMuteMic = () => {
+    disableMic();
+    playMicTick(audioCtxRef.current, false);
   };
 
   const allUnlocked = unlockedCount >= 4;
+  const isWaitingForReply = isThinking && !isSpeaking;
+
+  const getMainButtonLabel = () => {
+    if (isSpeaking) return 'El Grinch está hablando...';
+    if (isWaitingForReply) return 'El Grinch trama algo...';
+    if (!micEnabled) return 'Activar micro';
+    if (isRecording) return 'Te escucho... (pulsa para enviar ya)';
+    return 'Micro activo · Habla libremente';
+  };
 
   return (
     <div className="app-shell">
@@ -239,7 +336,7 @@ export default function App() {
               level={level}
               isSpeaking={isSpeaking}
               isRecording={isRecording}
-              isThinking={isThinking}
+              isThinking={isWaitingForReply}
             />
 
             <div className="subtitle-box" aria-live="polite">
@@ -260,33 +357,53 @@ export default function App() {
                   <p>Los 4 paquetes son tuyos. Disfrútalos (y no hagas saltar los plomos).</p>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  className={[
-                    'talk-btn',
-                    isRecording ? 'is-recording' : '',
-                    isThinking ? 'is-thinking' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  disabled={isThinking}
-                  onClick={handleToggleTalk}
-                >
-                  <span className={isRecording ? 'rec-dot is-live' : 'rec-dot'} aria-hidden="true" />
-                  <span className="talk-text">
-                    {isThinking
-                      ? 'Escuchando...'
-                      : isRecording
-                      ? 'Pulsa para enviar'
-                      : 'Pulsa para hablar'}
-                  </span>
-                </button>
-              )}
+                <>
+                  <button
+                    type="button"
+                    className={[
+                      'talk-btn',
+                      micEnabled && !isRecording && !isThinking && !isSpeaking ? 'is-listening' : '',
+                      isRecording ? 'is-recording' : '',
+                      isThinking || isSpeaking ? 'is-thinking' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    disabled={isThinking || isSpeaking}
+                    onClick={handleMainMicClick}
+                  >
+                    <span
+                      className={[
+                        'rec-dot',
+                        isRecording ? 'is-live' : micEnabled && !isThinking && !isSpeaking ? 'is-armed' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      style={
+                        micEnabled && !isThinking && !isSpeaking
+                          ? { transform: `scale(${1 + micLevel * 0.55})` }
+                          : undefined
+                      }
+                      aria-hidden="true"
+                    />
+                    <span className="talk-text">{getMainButtonLabel()}</span>
+                  </button>
 
-              {!allUnlocked && (
-                <button type="button" className="replay-btn" onClick={handleReplayLast}>
-                  Repetir voz
-                </button>
+                  <div className="secondary-actions">
+                    {micEnabled && (
+                      <button type="button" className="replay-btn" onClick={handleMuteMic}>
+                        Silenciar micro
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="replay-btn"
+                      disabled={isThinking || isSpeaking}
+                      onClick={handleReplayLast}
+                    >
+                      Repetir voz
+                    </button>
+                  </div>
+                </>
               )}
             </div>
           </section>
