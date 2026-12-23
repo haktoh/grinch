@@ -19,9 +19,9 @@ function pickSupportedMimeType() {
 
 // Local VAD tuning (zero network / zero tokens during silence)
 const SPEECH_START_THRESHOLD = 0.028;
-const SPEECH_CONTINUE_THRESHOLD = 0.018;
-const SILENCE_TO_SEND_MS = 1250;
-const MIN_SPEECH_MS = 380;
+const SPEECH_CONTINUE_THRESHOLD = 0.022;
+const SILENCE_TO_SEND_MS = 950;
+const MIN_SPEECH_MS = 350;
 const MAX_UTTERANCE_MS = 25000;
 
 /**

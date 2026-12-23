@@ -5,10 +5,28 @@ import {
   TTS_MODEL_FALLBACKS,
 } from '../config/grinchConfig';
 
-function buildModelQueue(preferredModel, defaults) {
+// Session-level caches so we never repeat failed model/payload probes on subsequent turns
+let cachedChatModel = null;
+let cachedTtsModel = null;
+let cachedTtsMode = null; // 'full' | 'noMeta' | 'minimal'
+
+const lastDiagnostics = {
+  chatModel: '-',
+  chatMs: 0,
+  chatAttempts: 0,
+  ttsModel: '-',
+  ttsMs: 0,
+  ttsAttempts: 0,
+};
+
+export function getLastDiagnostics() {
+  return { ...lastDiagnostics };
+}
+
+function buildModelQueue(preferredModel, defaults, cachedModel) {
   const seen = new Set();
   const list = [];
-  for (const m of [preferredModel, ...defaults]) {
+  for (const m of [cachedModel, preferredModel, ...defaults]) {
     if (m && !seen.has(m)) {
       seen.add(m);
       list.push(m);
@@ -114,8 +132,8 @@ function parseGrinchJson(rawText, nextGiftNumber) {
 }
 
 /**
- * Builds model-appropriate thinkingConfig for low latency:
- * - Gemini Helium / 4.x / 3.8: thinkingLevel: 'low' (avoids slow default 'high' thinking)
+ * Builds model-appropriate thinkingConfig for minimum latency:
+ * - Gemini Helium / 4.x / 3.8: thinkingLevel: 'minimal' (fastest, avoids slow default 'high')
  * - Legacy Gemini 2.5: thinkingBudget: 0
  */
 function getThinkingConfig(candidateModel) {
@@ -123,7 +141,7 @@ function getThinkingConfig(candidateModel) {
   if (m.includes('2.5')) {
     return { thinkingBudget: 0 };
   }
-  return { thinkingLevel: 'low' };
+  return { thinkingLevel: 'minimal' };
 }
 
 /**
@@ -143,12 +161,13 @@ export async function askGrinch({
     throw new Error('Falta la API Key de Gemini. Configúrala antes de empezar.');
   }
 
+  const t0 = performance.now();
   const audioBase64 = await blobToBase64(audioBlob);
   const cleanMime = (audioMimeType || 'audio/mp4').split(';')[0];
 
   const contents = [];
 
-  for (const turn of history.slice(-12)) {
+  for (const turn of history.slice(-10)) {
     contents.push({
       role: turn.role,
       parts: [{ text: turn.text }],
@@ -188,10 +207,12 @@ export async function askGrinch({
     parts: [{ text: buildSystemPrompt(nextGiftNumber) }],
   };
 
-  const candidates = buildModelQueue(model, CHAT_MODEL_FALLBACKS);
+  const candidates = buildModelQueue(model, CHAT_MODEL_FALLBACKS, cachedChatModel);
   let lastError = null;
+  let attempts = 0;
 
   for (const candidateModel of candidates) {
+    attempts += 1;
     const body = {
       systemInstruction,
       contents,
@@ -211,19 +232,39 @@ export async function askGrinch({
         }
       );
 
-      // If a model rejects thinkingConfig with 400, retry cleanly without it
-      if (!res.ok && res.status === 400) {
-        const plainBody = {
-          systemInstruction,
-          contents,
-          generationConfig: baseGenerationConfig,
-        };
+      // If a model rejects 'minimal' (400), retry with 'low' before dropping thinkingConfig
+      if (!res.ok && res.status === 400 && !candidateModel.includes('2.5')) {
+        attempts += 1;
         res = await fetch(
           `${GEMINI_BASE_URL}/${candidateModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(plainBody),
+            body: JSON.stringify({
+              systemInstruction,
+              contents,
+              generationConfig: {
+                ...baseGenerationConfig,
+                thinkingConfig: { thinkingLevel: 'low' },
+              },
+            }),
+          }
+        );
+      }
+
+      // If still 400, retry cleanly without thinkingConfig
+      if (!res.ok && res.status === 400) {
+        attempts += 1;
+        res = await fetch(
+          `${GEMINI_BASE_URL}/${candidateModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction,
+              contents,
+              generationConfig: baseGenerationConfig,
+            }),
           }
         );
       }
@@ -237,13 +278,18 @@ export async function askGrinch({
 
       const data = await res.json();
       const parts = data?.candidates?.[0]?.content?.parts || [];
-      // Skip any thought parts and grab the actual JSON text output
       const textPart = parts.find((p) => typeof p.text === 'string' && !p.thought) || parts.find((p) => typeof p.text === 'string');
       const rawText = textPart?.text;
       if (!rawText) {
         lastError = new Error(`Gemini (${candidateModel}) no devolvió texto.`);
         continue;
       }
+
+      cachedChatModel = candidateModel;
+      lastDiagnostics.chatModel = candidateModel;
+      lastDiagnostics.chatMs = Math.round(performance.now() - t0);
+      lastDiagnostics.chatAttempts = attempts;
+      console.info(`[Grinch Chat] ${candidateModel} en ${lastDiagnostics.chatMs}ms (${attempts} intentos)`);
 
       return parseGrinchJson(rawText, nextGiftNumber);
     } catch (err) {
@@ -261,13 +307,9 @@ export async function askGrinch({
  */
 function hasAudioContainerHeader(bytes) {
   if (!bytes || bytes.length < 4) return false;
-  // RIFF (WAV)
   if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return true;
-  // ID3 (MP3)
   if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
-  // MP3 frame sync
   if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return true;
-  // OggS
   if (bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) return true;
   return false;
 }
@@ -275,10 +317,90 @@ function hasAudioContainerHeader(bytes) {
 const GRINCH_VOICE_STYLE =
   'Strong European Castilian Spanish (Spain, Madrid) accent with clear c/z distinción pronunciation (/θ/), NOT Latin American and NOT neutral. Deep, raspy, gravelly, theatrical, grumpy, sarcastic and mischievous villain voice like the classic Grinch, slightly growling with smug amusement and dramatic pauses.';
 
+function buildTtsPayload(ttsModel, prompt, voiceName, mode) {
+  const isLegacy25 = ttsModel.includes('2.5');
+
+  if (mode === 'minimal') {
+    return {
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: isLegacy25
+                ? `Lee esto en español de España (acento de Madrid, con distinción de c/z), con voz grave, rasposa y teatral como el Grinch:\n\n"${prompt}"`
+                : prompt,
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName },
+          },
+        },
+      },
+    };
+  }
+
+  if (mode === 'noMeta' || isLegacy25) {
+    return {
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: isLegacy25
+                ? `Lee esto en español de España (acento de Madrid, con distinción de c/z), con voz grave, rasposa y teatral como el Grinch:\n\n"${prompt}"`
+                : prompt,
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          languageCode: 'es-ES',
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName },
+          },
+        },
+      },
+    };
+  }
+
+  // 'full' mode (Gemini 3.8 TTS with speechMetadata + es-ES)
+  return {
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            text: prompt,
+            speechMetadata: {
+              style: GRINCH_VOICE_STYLE,
+            },
+          },
+        ],
+      },
+    ],
+    generationConfig: {
+      responseModalities: ['AUDIO'],
+      speechConfig: {
+        languageCode: 'es-ES',
+        voiceConfig: {
+          prebuiltVoiceConfig: { voiceName },
+        },
+      },
+    },
+  };
+}
+
 /**
  * Generates expressive Grinch speech using Gemini TTS (returns WAV/audio ArrayBuffer),
- * using speechMetadata.style for Castilian Spanish Grinch acting (Gemini 3.8 TTS),
- * and automatically falling back through TTS_MODEL_FALLBACKS if one fails.
+ * caching the working model & payload mode so turns 2+ never waste 400/404 round-trips.
  */
 export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib' }) {
   if (!apiKey) throw new Error('Sin API Key para Gemini TTS');
@@ -286,138 +408,77 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
   const prompt = String(text || '').trim();
   if (!prompt) throw new Error('Texto vacío para TTS');
 
+  const t0 = performance.now();
+  const candidates = buildModelQueue(null, TTS_MODEL_FALLBACKS, cachedTtsModel);
   let lastError = null;
+  let attempts = 0;
 
-  for (const ttsModel of TTS_MODEL_FALLBACKS) {
+  for (const ttsModel of candidates) {
     const isLegacy25 = ttsModel.includes('2.5');
-    const body = isLegacy25
-      ? {
-          contents: [
-            {
-              parts: [
-                {
-                  text: `Lee esto en español de España (acento de Madrid, con ceceo/distinción de c/z, nada neutro ni latino), con voz grave, rasposa, teatral y sarcástica de villano gruñón como el Grinch:\n\n"${prompt}"`,
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              languageCode: 'es-ES',
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName },
-              },
-            },
-          },
-        }
-      : {
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: prompt,
-                  speechMetadata: {
-                    style: GRINCH_VOICE_STYLE,
-                  },
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              languageCode: 'es-ES',
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName },
-              },
-            },
-          },
-        };
+    const modesToTry =
+      cachedTtsModel === ttsModel && cachedTtsMode
+        ? [cachedTtsMode]
+        : isLegacy25
+        ? ['noMeta', 'minimal']
+        : ['full', 'noMeta', 'minimal'];
 
-    try {
-      let res = await fetch(
-        `${GEMINI_BASE_URL}/${ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        }
-      );
+    for (const mode of modesToTry) {
+      attempts += 1;
+      const body = buildTtsPayload(ttsModel, prompt, voiceName, mode);
 
-      // If a model rejects speechMetadata (400), retry cleanly keeping languageCode: 'es-ES'
-      if (!res.ok && res.status === 400 && !isLegacy25) {
-        const plainBody = {
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: body.generationConfig,
-        };
-        res = await fetch(
+      try {
+        const res = await fetch(
           `${GEMINI_BASE_URL}/${ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(plainBody),
+            body: JSON.stringify(body),
           }
         );
+
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          console.warn(`TTS ${ttsModel} (${mode}) falló (${res.status}):`, errText.slice(0, 140));
+          lastError = new Error(`TTS ${ttsModel} (${res.status})`);
+          // Only retry other payload modes on 400; for 404/429/500 skip straight to next model
+          if (res.status === 400) continue;
+          break;
+        }
+
+        const data = await res.json();
+        const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+        if (!part) {
+          lastError = new Error(`TTS ${ttsModel} sin audio`);
+          break;
+        }
+
+        cachedTtsModel = ttsModel;
+        cachedTtsMode = mode;
+        lastDiagnostics.ttsModel = `${ttsModel} (${mode})`;
+        lastDiagnostics.ttsMs = Math.round(performance.now() - t0);
+        lastDiagnostics.ttsAttempts = attempts;
+        console.info(`[Grinch TTS] ${ttsModel} (${mode}) en ${lastDiagnostics.ttsMs}ms (${attempts} intentos)`);
+
+        const mime = part.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
+        const bytes = base64ToUint8Array(part.inlineData.data);
+
+        if (
+          hasAudioContainerHeader(bytes) ||
+          mime.toLowerCase().includes('wav') ||
+          mime.toLowerCase().includes('mp3') ||
+          mime.toLowerCase().includes('mpeg')
+        ) {
+          return { buffer: bytes.buffer, mimeType: mime.includes('mp3') || mime.includes('mpeg') ? 'audio/mpeg' : 'audio/wav' };
+        }
+
+        const rateMatch = mime.match(/rate=(\d+)/i);
+        const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+        return { buffer: pcm16ToWavArrayBuffer(bytes, sampleRate, 1), mimeType: 'audio/wav' };
+      } catch (err) {
+        console.warn(`Error con modelo TTS ${ttsModel}:`, err);
+        lastError = err;
+        break;
       }
-
-      // If a model also rejects languageCode (400), retry once without languageCode
-      if (!res.ok && res.status === 400) {
-        const minimalBody = {
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName },
-              },
-            },
-          },
-        };
-        res = await fetch(
-          `${GEMINI_BASE_URL}/${ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(minimalBody),
-          }
-        );
-      }
-
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        console.warn(`Modelo TTS ${ttsModel} falló (${res.status}), probando respaldo...`, errText.slice(0, 180));
-        lastError = new Error(`TTS ${ttsModel} (${res.status})`);
-        continue;
-      }
-
-      const data = await res.json();
-      const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
-      if (!part) {
-        lastError = new Error(`TTS ${ttsModel} sin audio`);
-        continue;
-      }
-
-      const mime = part.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
-      const bytes = base64ToUint8Array(part.inlineData.data);
-
-      // Avoid double-wrapping if the model already returned WAV/MP3/OGG (e.g. gemini-3.8-flash-tts returns WAV)
-      if (
-        hasAudioContainerHeader(bytes) ||
-        mime.toLowerCase().includes('wav') ||
-        mime.toLowerCase().includes('mp3') ||
-        mime.toLowerCase().includes('mpeg')
-      ) {
-        return { buffer: bytes.buffer, mimeType: mime.includes('mp3') || mime.includes('mpeg') ? 'audio/mpeg' : 'audio/wav' };
-      }
-
-      const rateMatch = mime.match(/rate=(\d+)/i);
-      const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
-      return { buffer: pcm16ToWavArrayBuffer(bytes, sampleRate, 1), mimeType: 'audio/wav' };
-    } catch (err) {
-      console.warn(`Error con modelo TTS ${ttsModel}, probando respaldo...`, err);
-      lastError = err;
     }
   }
 

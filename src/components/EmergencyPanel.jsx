@@ -1,4 +1,5 @@
 import React from 'react';
+import { getLastDiagnostics } from '../services/geminiService';
 
 export function EmergencyPanel({
   unlockedCount,
@@ -8,6 +9,8 @@ export function EmergencyPanel({
   onReset,
   onClose,
 }) {
+  const diag = getLastDiagnostics();
+
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="emergency-title">
       <div className="modal-card emergency-card">
@@ -20,6 +23,12 @@ export function EmergencyPanel({
 
         <p className="emergency-desc">
           Desbloqueados: <strong>{unlockedCount} / 4</strong>. Úsalo si el Grinch se pone cabezota o falla el micro.
+        </p>
+
+        <p className="emergency-desc" style={{ fontSize: '0.78rem', opacity: 0.85 }}>
+          Chat: <strong>{diag.chatModel}</strong> ({(diag.chatMs / 1000).toFixed(1)}s, {diag.chatAttempts}x)
+          <br />
+          Voz: <strong>{diag.ttsModel}</strong> ({(diag.ttsMs / 1000).toFixed(1)}s, {diag.ttsAttempts}x)
         </p>
 
         <div className="emergency-actions">

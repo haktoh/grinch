@@ -52,7 +52,7 @@ export const FORBIDDEN_SPOILER_PATTERNS = [
 ];
 
 export const INITIAL_GREETING =
-  '¡Aja! Pero mira quién viene a arruinarme la mañana... Sari. Los pesadísimos de Melchor, Gaspar y Baltasar me han dejado tus cuatro regalos y pienso llevármelos derechitos a mi cueva para fastidiar los Reyes como Dios manda. Si quieres rescatar el paquete número uno, activa el micro y convénceme... ¡aunque ya te aviso de que tengo el corazón tres tallas más pequeño!';
+  '¡Aja! Pero mira quién viene a arruinarme la mañana... Sari. Los pesadísimos de Melchor, Gaspar y Baltasar me han dejado tus cuatro regalos y pienso llevármelos derechitos a mi cueva. Por cierto, te hablo desde lejísimos, allá por Oriente, y aquí la cobertura da asco, así que si a veces tardo unos segundos en contestarte no es que me haya dormido, ¡es que tus excusas tardan en llegar! Activa el micro y defiéndete si te atreves por el paquete número uno.';
 
 export function buildSystemPrompt(nextGiftNumber) {
   const isToughGift = nextGiftNumber === 2 || nextGiftNumber === 3;
