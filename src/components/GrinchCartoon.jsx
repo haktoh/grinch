@@ -467,31 +467,8 @@ export function GrinchCartoon({
             strokeLinecap="round"
           />
         ) : (
-          /* CLASSIC 1966 WRAPPED MUZZLE SMILE -> CREEPING CHEEK TEETH GRIN! */
+          /* CLASSIC 1966 WRAPPED MUZZLE SMILE -> CREEPING EVIL GRIN */
           <g>
-            {/* Iconic side wedge of slanted white teeth tucked along the right cheek curve (like the real 1966 cel!) */}
-            {g > 0.25 && (
-              <g opacity={Math.min(1, (g - 0.25) * 1.6)}>
-                <path
-                  d={`M 294 316 Q 312 290 ${grinRightX - 8} ${grinRightY + 10}
-                      Q 318 308 304 322 Z`}
-                  fill="#f5f2d6"
-                  stroke="#111209"
-                  strokeWidth="2.4"
-                  strokeLinejoin="round"
-                />
-                {/* Vertical comic tooth ticks along the cheek wedge */}
-                <path
-                  d={`M 304 300 L 314 304
-                      M 310 288 L 320 292
-                      M 316 276 L 324 280`}
-                  stroke="#111209"
-                  strokeWidth="1.6"
-                  opacity={Math.min(1, (g - 0.35) * 1.8)}
-                />
-              </g>
-            )}
-
             {/* Main sweeping smile line wrapping tightly around his enormous puffed muzzle */}
             <path
               d={`M ${grinLeftX} ${grinLeftY}
