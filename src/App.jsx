@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  GRINCH_REACTIONS,
   INITIAL_GREETING,
   loadSettings,
   saveSettings,
 } from './config/grinchConfig';
-import { askGrinch } from './services/geminiService';
+import { askGrinch, synthesizeWithGemini } from './services/geminiService';
 import { playMicTick, playUnlockFanfare } from './services/audioEffects';
 import { useLipSync } from './hooks/useLipSync';
 import { useRecorder } from './hooks/useRecorder';
@@ -46,10 +47,62 @@ export default function App() {
   const attemptsRef = useRef(attemptsOnCurrent);
   attemptsRef.current = attemptsOnCurrent;
 
-  const { audioCtxRef, ensureAudioContext, isSpeaking, level, lastTtsError, speak, stopSpeaking } =
-    useLipSync();
+  const {
+    audioCtxRef,
+    ensureAudioContext,
+    isSpeaking,
+    level,
+    lastTtsError,
+    speak,
+    playCachedAudio,
+    stopSpeaking,
+  } = useLipSync();
 
   const recorderRef = useRef(null);
+  const preloadedIntroRef = useRef({ key: '', promise: null });
+  const reactionCacheRef = useRef([]);
+  const reactionIndexRef = useRef(0);
+  const reactionLoadingRef = useRef(false);
+
+  // Pre-load INITIAL_GREETING while on the welcome screen so tapping "Empezar" is instant (0s)
+  useEffect(() => {
+    if (started || (settings.ttsProvider || 'gemini') !== 'gemini') return;
+    const cacheKey = `${settings.geminiTtsModel || 'gemini-3.8-flash-tts'}|${settings.geminiTtsVoice || 'Algenib'}|${settings.geminiApiKey || 'proxy'}`;
+    if (preloadedIntroRef.current.key === cacheKey && preloadedIntroRef.current.promise) return;
+
+    const promise = synthesizeWithGemini({
+      apiKey: settings.geminiApiKey,
+      text: INITIAL_GREETING,
+      voiceName: settings.geminiTtsVoice || 'Algenib',
+      ttsModel: settings.geminiTtsModel || 'gemini-3.8-flash-tts',
+    }).catch(() => null);
+
+    preloadedIntroRef.current = { key: cacheKey, promise };
+  }, [started, settings.ttsProvider, settings.geminiTtsModel, settings.geminiTtsVoice, settings.geminiApiKey]);
+
+  // Lazily warm up short 1s Grinch reaction grunts in the background (reused across turns)
+  const warmUpReactions = useCallback(() => {
+    const s = settingsRef.current;
+    if ((s.ttsProvider || 'gemini') !== 'gemini' || reactionLoadingRef.current) return;
+    if (reactionCacheRef.current.length >= GRINCH_REACTIONS.length) return;
+    reactionLoadingRef.current = true;
+
+    const nextIdx = reactionCacheRef.current.length;
+    const phrase = GRINCH_REACTIONS[nextIdx];
+    synthesizeWithGemini({
+      apiKey: s.geminiApiKey,
+      text: phrase,
+      voiceName: s.geminiTtsVoice || 'Algenib',
+      ttsModel: s.geminiTtsModel || 'gemini-3.8-flash-tts',
+    })
+      .then((audio) => {
+        if (audio) reactionCacheRef.current.push(audio);
+      })
+      .catch(() => {})
+      .finally(() => {
+        reactionLoadingRef.current = false;
+      });
+  }, []);
 
   const showUnlockBanner = useCallback(
     (giftNum) => {
@@ -88,7 +141,9 @@ export default function App() {
       let unlockedNow = false;
 
       try {
-        const response = await askGrinch({
+        // Fire Gemini chat immediately AND play a cached 1s Grinch reaction grunt in parallel
+        // so there is zero awkward silence while the real reply generates
+        const askPromise = askGrinch({
           apiKey: currentSettings.geminiApiKey,
           model: currentSettings.chatModel,
           audioBlob: result.blob,
@@ -97,6 +152,16 @@ export default function App() {
           nextGiftNumber,
           attemptsOnCurrentGift: attemptsRef.current,
         });
+
+        let reactionPromise = Promise.resolve();
+        if (reactionCacheRef.current.length > 0) {
+          const cachedReaction =
+            reactionCacheRef.current[reactionIndexRef.current % reactionCacheRef.current.length];
+          reactionIndexRef.current += 1;
+          reactionPromise = playCachedAudio(cachedReaction).catch(() => {});
+        }
+
+        const [response] = await Promise.all([askPromise, reactionPromise]);
 
         setMood(response.mood);
         setSubtitle(response.reply);
@@ -119,8 +184,10 @@ export default function App() {
           setAttemptsOnCurrent((n) => n + 1);
         }
 
-        // Keep isThinking true until speak() completes (UI switches to "Hablando..." once isSpeaking is true)
+        // Stream the real Grinch reply immediately
         await speak(response.reply, currentSettings);
+        // Quietly cache one more reaction grunt for variety on future turns
+        warmUpReactions();
       } catch (err) {
         console.error(err);
         setErrorMsg('Vaya, el Grinch se ha atragantado con un trozo de carbón. Inténtalo de nuevo.');
@@ -132,7 +199,7 @@ export default function App() {
         }
       }
     },
-    [audioCtxRef, showUnlockBanner, speak, scheduleResumeMic]
+    [audioCtxRef, showUnlockBanner, speak, playCachedAudio, warmUpReactions, scheduleResumeMic]
   );
 
   const {
@@ -168,6 +235,9 @@ export default function App() {
   const handleSaveSettings = (next) => {
     setSettings(next);
     saveSettings(next);
+    // Clear cached reaction grunts if voice/model changed
+    reactionCacheRef.current = [];
+    preloadedIntroRef.current = { key: '', promise: null };
     setShowConfig(false);
     setErrorMsg('');
   };
@@ -190,6 +260,24 @@ export default function App() {
     setMood('mocking');
     setSubtitle(INITIAL_GREETING);
     setHistory([{ role: 'model', text: INITIAL_GREETING }]);
+
+    // Pre-cache first 1s reaction grunt in the background so Turn #1 has instant feedback
+    warmUpReactions();
+
+    // Use preloaded intro audio if available for 0s startup!
+    if ((settings.ttsProvider || 'gemini') === 'gemini' && preloadedIntroRef.current.promise) {
+      pauseListening();
+      try {
+        const preloaded = await preloadedIntroRef.current.promise;
+        if (preloaded) {
+          await playCachedAudio(preloaded);
+          return;
+        }
+      } finally {
+        scheduleResumeMic();
+      }
+    }
+
     await speakSafely(INITIAL_GREETING, settings);
   };
 

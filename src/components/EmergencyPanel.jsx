@@ -29,7 +29,9 @@ export function EmergencyPanel({
           Chat: <strong>{diag.chatModel}</strong> ({(diag.chatMs / 1000).toFixed(1)}s, {diag.chatAttempts}x)
           {diag.chatLog ? <><br />Fallos chat: {diag.chatLog}</> : null}
           <br />
-          Voz: <strong>{diag.ttsModel}</strong> ({(diag.ttsMs / 1000).toFixed(1)}s, {diag.ttsAttempts}x)
+          Voz: <strong>{diag.ttsModel}</strong> (
+          {diag.ttsFirstMs ? `1º audio ${(diag.ttsFirstMs / 1000).toFixed(1)}s · ` : ''}
+          total {(diag.ttsMs / 1000).toFixed(1)}s, {diag.ttsAttempts}x)
           {diag.ttsLog ? <><br />Fallos voz: {diag.ttsLog}</> : null}
         </p>
 

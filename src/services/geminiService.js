@@ -16,6 +16,7 @@ const lastDiagnostics = {
   chatAttempts: 0,
   chatLog: '',
   ttsModel: '-',
+  ttsFirstMs: 0,
   ttsMs: 0,
   ttsAttempts: 0,
   ttsLog: '',
@@ -409,6 +410,170 @@ function buildTtsPayload(ttsModel, prompt, voiceName, mode) {
       },
     },
   };
+}
+
+async function callGeminiStreamGenerateContent(model, payload, apiKey, signal) {
+  if (apiKey) {
+    return fetch(
+      `${GEMINI_BASE_URL}/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal,
+      }
+    );
+  }
+
+  return fetch('/api/gemini-stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, payload }),
+    signal,
+  });
+}
+
+/**
+ * Extracts raw 16-bit PCM bytes + sampleRate from either raw L16 PCM or a WAV-wrapped chunk.
+ * Returns null if the bytes are MP3/OGG (non-PCM).
+ */
+function extractPcmFromChunk(bytes, mime) {
+  if (!bytes || bytes.byteLength < 4) return null;
+  const lowerMime = String(mime || '').toLowerCase();
+  if (lowerMime.includes('mp3') || lowerMime.includes('mpeg') || lowerMime.includes('ogg')) {
+    return null;
+  }
+
+  // RIFF/WAV header -> read sample rate and strip 44-byte header
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes.byteLength > 44) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, 44);
+    const sampleRate = view.getUint32(24, true) || 24000;
+    return { pcmBytes: bytes.subarray(44), sampleRate };
+  }
+
+  const rateMatch = lowerMime.match(/rate=(\d+)/i);
+  const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+  return { pcmBytes: bytes, sampleRate };
+}
+
+/**
+ * Real-time SSE streaming Gemini TTS: yields PCM16 audio chunks via onPcmChunk
+ * as soon as Google synthesizes the first ~200ms of speech (~1-1.5s TTFA).
+ */
+export async function streamGeminiTts({
+  apiKey,
+  text,
+  voiceName = 'Algenib',
+  ttsModel: preferredTtsModel = null,
+  onPcmChunk,
+  signal,
+}) {
+  const prompt = String(text || '').trim();
+  if (!prompt) throw new Error('Texto vacío para TTS');
+
+  const t0 = performance.now();
+  const effectiveCache = preferredTtsModel && preferredTtsModel !== cachedTtsModel ? null : cachedTtsModel;
+  const candidates = buildModelQueue(preferredTtsModel, TTS_MODEL_FALLBACKS, effectiveCache);
+  let lastError = null;
+  let attempts = 0;
+  const ttsErrors = [];
+
+  for (const ttsModel of candidates) {
+    const isLegacy25 = ttsModel.includes('2.5');
+    const modesToTry =
+      effectiveCache === ttsModel && cachedTtsMode
+        ? [cachedTtsMode]
+        : isLegacy25
+        ? ['noMeta', 'minimal']
+        : ['full', 'noMeta', 'minimal'];
+
+    for (const mode of modesToTry) {
+      attempts += 1;
+      const body = buildTtsPayload(ttsModel, prompt, voiceName, mode);
+
+      try {
+        const res = await callGeminiStreamGenerateContent(ttsModel, body, apiKey, signal);
+        if (!res.ok || !res.body) {
+          const errText = await res.text().catch(() => '');
+          const shortReason = errText.replace(/\s+/g, ' ').slice(0, 80);
+          ttsErrors.push(`${ttsModel}[${mode}]:${res.status} ${shortReason}`);
+          lastError = new Error(`TTS stream ${ttsModel} (${res.status})`);
+          if (res.status === 400) continue;
+          break;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuffer = '';
+        let gotAnyAudio = false;
+        let firstChunkMs = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+
+          const lines = sseBuffer.split(/\r?\n/);
+          sseBuffer = lines.pop() || '';
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) continue;
+            const jsonStr = line.slice(5).trim();
+            if (!jsonStr || jsonStr === '[DONE]') continue;
+
+            let parsed;
+            try {
+              parsed = JSON.parse(jsonStr);
+            } catch {
+              continue;
+            }
+
+            const parts = parsed?.candidates?.[0]?.content?.parts || [];
+            for (const part of parts) {
+              if (!part?.inlineData?.data) continue;
+              const mime = part.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
+              const bytes = base64ToUint8Array(part.inlineData.data);
+              const pcm = extractPcmFromChunk(bytes, mime);
+              if (!pcm || pcm.pcmBytes.byteLength < 2) continue;
+
+              if (!gotAnyAudio) {
+                gotAnyAudio = true;
+                firstChunkMs = Math.round(performance.now() - t0);
+                cachedTtsModel = ttsModel;
+                cachedTtsMode = mode;
+                lastDiagnostics.ttsModel = `${ttsModel} (${mode}, stream)`;
+                lastDiagnostics.ttsFirstMs = firstChunkMs;
+                lastDiagnostics.ttsAttempts = attempts;
+                lastDiagnostics.ttsLog = ttsErrors.join(' | ');
+              }
+
+              onPcmChunk(pcm);
+            }
+          }
+        }
+
+        if (gotAnyAudio) {
+          lastDiagnostics.ttsMs = Math.round(performance.now() - t0);
+          console.info(
+            `[Grinch TTS Stream] ${ttsModel} (${mode}) primer audio en ${firstChunkMs}ms, total ${lastDiagnostics.ttsMs}ms`
+          );
+          return;
+        }
+
+        ttsErrors.push(`${ttsModel}[${mode}]:empty-stream`);
+        lastError = new Error(`TTS stream ${ttsModel} sin audio`);
+        break;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        ttsErrors.push(`${ttsModel}[${mode}]:err`);
+        lastError = err;
+        break;
+      }
+    }
+  }
+
+  throw lastError || new Error('Todos los modelos de Gemini TTS stream fallaron.');
 }
 
 /**

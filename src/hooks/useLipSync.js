@@ -1,52 +1,39 @@
 import { useCallback, useRef, useState } from 'react';
-import { synthesizeWithElevenLabs, synthesizeWithGemini } from '../services/geminiService';
+import {
+  streamGeminiTts,
+  synthesizeWithElevenLabs,
+  synthesizeWithGemini,
+} from '../services/geminiService';
 
 /**
- * Splits a multi-sentence reply into balanced speech chunks so chunk #1
- * starts playing in ~1.5-2.5s while chunks #2+ synthesize in parallel.
+ * Converts little-endian 16-bit signed PCM bytes into a Web Audio AudioBuffer.
  */
-function splitIntoSpeechChunks(text) {
-  const clean = String(text || '').trim();
-  if (!clean) return [];
-  if (clean.length <= 105) return [clean];
+function pcm16BytesToAudioBuffer(ctx, pcmBytes, sampleRate = 24000) {
+  const sampleCount = Math.floor(pcmBytes.byteLength / 2);
+  const audioBuffer = ctx.createBuffer(1, Math.max(1, sampleCount), sampleRate);
+  const channelData = audioBuffer.getChannelData(0);
+  const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, sampleCount * 2);
 
-  const rawSentences = clean
-    .split(/(?<=[.!?…])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  if (rawSentences.length <= 1) return [clean];
-
-  const chunks = [];
-  for (const sentence of rawSentences) {
-    if (chunks.length === 0) {
-      chunks.push(sentence);
-    } else if (chunks[chunks.length - 1].length < 40) {
-      // Merge tiny exclamations like "¡Aja!" into the first sentence for natural acting
-      chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${sentence}`;
-    } else if (chunks.length >= 3) {
-      // Cap at 3 chunks so we keep prosody smooth and API calls tight
-      chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${sentence}`;
-    } else {
-      chunks.push(sentence);
-    }
+  for (let i = 0; i < sampleCount; i++) {
+    channelData[i] = view.getInt16(i * 2, true) / 32768;
   }
-
-  return chunks;
+  return audioBuffer;
 }
 
 /**
- * Safari-safe audio playback with smooth amplitude tracking (0..1)
- * and parallel sentence pipelining for low time-to-first-audio.
+ * Safari-safe audio playback with smooth amplitude tracking (0..1),
+ * true gapless WebAudio PCM streaming for Gemini 3.8 TTS,
+ * and instant cached buffer playback for preloaded intro / Grinch reactions.
  */
 export function useLipSync() {
   const audioCtxRef = useRef(null);
-  const sourceRef = useRef(null);
+  const activeSourcesRef = useRef([]);
   const audioElRef = useRef(null);
   const rafRef = useRef(null);
   const fallbackIntervalRef = useRef(null);
   const currentUrlRef = useRef(null);
   const speakSessionRef = useRef(0);
+  const streamAbortRef = useRef(null);
 
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [level, setLevel] = useState(0); // Smooth 0..1 amplitude
@@ -68,6 +55,14 @@ export function useLipSync() {
   }, []);
 
   const stopActivePlaybackNodes = useCallback(() => {
+    if (streamAbortRef.current) {
+      try {
+        streamAbortRef.current.abort();
+      } catch {
+        // Ignore
+      }
+      streamAbortRef.current = null;
+    }
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -76,14 +71,17 @@ export function useLipSync() {
       clearInterval(fallbackIntervalRef.current);
       fallbackIntervalRef.current = null;
     }
-    if (sourceRef.current) {
-      try {
-        sourceRef.current.stop();
-        sourceRef.current.disconnect();
-      } catch {
-        // Ignore
+    if (activeSourcesRef.current.length > 0) {
+      for (const src of activeSourcesRef.current) {
+        try {
+          src.onended = null;
+          src.stop();
+          src.disconnect();
+        } catch {
+          // Ignore
+        }
       }
-      sourceRef.current = null;
+      activeSourcesRef.current = [];
     }
     if (audioElRef.current) {
       try {
@@ -117,6 +115,28 @@ export function useLipSync() {
     setLevel(0);
     setIsSpeaking(false);
   }, [stopActivePlaybackNodes]);
+
+  const startAnalyserLoop = useCallback((analyser) => {
+    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+    let smoothLevel = 0;
+
+    const tick = () => {
+      analyser.getByteTimeDomainData(dataArray);
+      let sum = 0;
+      for (let i = 0; i < dataArray.length; i++) {
+        const norm = (dataArray[i] - 128) / 128;
+        sum += norm * norm;
+      }
+      const rms = Math.sqrt(sum / dataArray.length);
+      const target = Math.min(1, rms * 3.6);
+      const alpha = target > smoothLevel ? 0.44 : 0.22;
+      smoothLevel += (target - smoothLevel) * alpha;
+      setLevel(smoothLevel);
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+  }, []);
 
   const speakWithBrowserFallback = useCallback(
     (text) => {
@@ -183,26 +203,8 @@ export function useLipSync() {
           source.buffer = decoded;
           source.connect(analyser);
           analyser.connect(ctx.destination);
-          sourceRef.current = source;
-
-          const dataArray = new Uint8Array(analyser.frequencyBinCount);
-          let smoothLevel = 0;
+          activeSourcesRef.current = [source];
           setIsSpeaking(true);
-
-          const tick = () => {
-            analyser.getByteTimeDomainData(dataArray);
-            let sum = 0;
-            for (let i = 0; i < dataArray.length; i++) {
-              const norm = (dataArray[i] - 128) / 128;
-              sum += norm * norm;
-            }
-            const rms = Math.sqrt(sum / dataArray.length);
-            const target = Math.min(1, rms * 3.6);
-            const alpha = target > smoothLevel ? 0.44 : 0.22;
-            smoothLevel += (target - smoothLevel) * alpha;
-            setLevel(smoothLevel);
-            rafRef.current = requestAnimationFrame(tick);
-          };
 
           return await new Promise((resolve) => {
             source.onended = () => {
@@ -210,14 +212,14 @@ export function useLipSync() {
                 cancelAnimationFrame(rafRef.current);
                 rafRef.current = null;
               }
-              sourceRef.current = null;
+              activeSourcesRef.current = [];
               setLevel(0);
               if (!keepSpeakingOnEnd) {
                 setIsSpeaking(false);
               }
               resolve();
             };
-            rafRef.current = requestAnimationFrame(tick);
+            startAnalyserLoop(analyser);
             source.start(0);
           });
         } catch (decodeErr) {
@@ -271,7 +273,126 @@ export function useLipSync() {
         });
       });
     },
-    [ensureAudioContext, stopActivePlaybackNodes]
+    [ensureAudioContext, stopActivePlaybackNodes, startAnalyserLoop]
+  );
+
+  /**
+   * Plays a pre-fetched / cached WAV/MP3 buffer immediately (0 ms network wait)
+   * with full lip-sync tracking. Used for preloaded intro and instant Grinch grunts.
+   */
+  const playCachedAudio = useCallback(
+    async ({ buffer, mimeType = 'audio/wav' }) => {
+      const mySession = speakSessionRef.current + 1;
+      speakSessionRef.current = mySession;
+      await playAudioBuffer(buffer, mimeType);
+      if (speakSessionRef.current === mySession) {
+        setLevel(0);
+        setIsSpeaking(false);
+      }
+    },
+    [playAudioBuffer]
+  );
+
+  /**
+   * Streams PCM16 chunks from Gemini TTS and schedules them gaplessly on Web Audio API.
+   * Starts speaking as soon as the first ~200ms chunk arrives (~1-1.5s TTFA).
+   */
+  const speakWithGeminiStream = useCallback(
+    async ({ text, settings, mySession }) => {
+      const ctx = await ensureAudioContext();
+      if (!ctx) {
+        throw new Error('AudioContext no disponible para streaming');
+      }
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.55;
+      analyser.connect(ctx.destination);
+
+      const abortController = new AbortController();
+      streamAbortRef.current = abortController;
+
+      let nextStartTime = 0;
+      let startedPlayback = false;
+      let streamFinished = false;
+      let pendingCount = 0;
+      let resolvePlaybackDone;
+      const playbackDonePromise = new Promise((resolve) => {
+        resolvePlaybackDone = resolve;
+      });
+
+      const maybeFinish = () => {
+        if (streamFinished && pendingCount <= 0) {
+          resolvePlaybackDone();
+        }
+      };
+
+      const schedulePcmChunk = ({ pcmBytes, sampleRate }) => {
+        if (speakSessionRef.current !== mySession) return;
+        const audioBuffer = pcm16BytesToAudioBuffer(ctx, pcmBytes, sampleRate);
+        const source = ctx.createBufferSource();
+        source.buffer = audioBuffer;
+        source.connect(analyser);
+
+        const now = ctx.currentTime;
+        if (!startedPlayback) {
+          startedPlayback = true;
+          // 110ms initial jitter cushion so rapid burst chunks play butter-smooth
+          nextStartTime = now + 0.11;
+          setIsSpeaking(true);
+          startAnalyserLoop(analyser);
+        } else if (nextStartTime < now + 0.02) {
+          nextStartTime = now + 0.02;
+        }
+
+        const startAt = nextStartTime;
+        nextStartTime = startAt + audioBuffer.duration;
+        pendingCount += 1;
+        activeSourcesRef.current.push(source);
+
+        source.onended = () => {
+          pendingCount -= 1;
+          activeSourcesRef.current = activeSourcesRef.current.filter((s) => s !== source);
+          maybeFinish();
+        };
+
+        source.start(startAt);
+      };
+
+      try {
+        await streamGeminiTts({
+          apiKey: settings.geminiApiKey,
+          text,
+          voiceName: settings.geminiTtsVoice || 'Algenib',
+          ttsModel: settings.geminiTtsModel || 'gemini-3.8-flash-tts',
+          onPcmChunk: schedulePcmChunk,
+          signal: abortController.signal,
+        });
+      } finally {
+        streamFinished = true;
+        if (streamAbortRef.current === abortController) {
+          streamAbortRef.current = null;
+        }
+      }
+
+      if (!startedPlayback) {
+        throw new Error('Stream terminó sin audio');
+      }
+
+      maybeFinish();
+      await playbackDonePromise;
+
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      try {
+        analyser.disconnect();
+      } catch {
+        // Ignore
+      }
+    },
+    [ensureAudioContext, startAnalyserLoop]
   );
 
   const speak = useCallback(
@@ -300,28 +421,24 @@ export function useLipSync() {
           return;
         }
 
-        // Parallel sentence pipelining for Gemini TTS:
-        // Fire all sentence chunks simultaneously, start playing chunk 0 the instant it arrives!
-        const chunks = splitIntoSpeechChunks(text);
-        const voiceName = settings.geminiTtsVoice || 'Algenib';
-        const ttsModel = settings.geminiTtsModel || 'gemini-3.8-flash-tts';
-        const chunkPromises = chunks.map((chunkText) =>
-          synthesizeWithGemini({
-            apiKey: settings.geminiApiKey,
-            text: chunkText,
-            voiceName,
-            ttsModel,
-          })
-        );
-
-        for (let i = 0; i < chunkPromises.length; i++) {
+        // Primary Gemini path: real-time SSE PCM streaming
+        try {
+          await speakWithGeminiStream({ text, settings, mySession });
+          return;
+        } catch (streamErr) {
           if (speakSessionRef.current !== mySession) return;
-          const { buffer, mimeType } = await chunkPromises[i];
-          if (speakSessionRef.current !== mySession) return;
-          await playAudioBuffer(buffer, mimeType, {
-            keepSpeakingOnEnd: i < chunkPromises.length - 1,
-          });
+          console.warn('Streaming TTS falló, usando descarga estándar:', streamErr);
         }
+
+        // Fallback Gemini path: standard non-streaming generateContent
+        const { buffer, mimeType } = await synthesizeWithGemini({
+          apiKey: settings.geminiApiKey,
+          text,
+          voiceName: settings.geminiTtsVoice || 'Algenib',
+          ttsModel: settings.geminiTtsModel || 'gemini-3.8-flash-tts',
+        });
+        if (speakSessionRef.current !== mySession) return;
+        await playAudioBuffer(buffer, mimeType);
         return;
       } catch (err) {
         if (speakSessionRef.current !== mySession) return;
@@ -336,7 +453,7 @@ export function useLipSync() {
         }
       }
     },
-    [playAudioBuffer, speakWithBrowserFallback, stopActivePlaybackNodes]
+    [playAudioBuffer, speakWithBrowserFallback, speakWithGeminiStream, stopActivePlaybackNodes]
   );
 
   return {
@@ -346,6 +463,7 @@ export function useLipSync() {
     level,
     lastTtsError,
     speak,
+    playCachedAudio,
     stopSpeaking,
   };
 }
