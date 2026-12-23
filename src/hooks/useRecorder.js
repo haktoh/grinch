@@ -45,6 +45,7 @@ export function useRecorder({ onUtterance }) {
 
   const isEnabledRef = useRef(false);
   const isPausedRef = useRef(false);
+  const openingRef = useRef(false);
   const isCapturingRef = useRef(false);
   const captureStartRef = useRef(0);
   const lastVoiceTimeRef = useRef(0);
@@ -173,12 +174,12 @@ export function useRecorder({ onUtterance }) {
     rafRef.current = requestAnimationFrame(tick);
   }, [beginCapture, stopActiveCapture]);
 
-  const disableMic = useCallback(() => {
-    isEnabledRef.current = false;
-    isPausedRef.current = false;
-    setMicEnabled(false);
+  /**
+   * Fully releases the hardware microphone stream so iOS/Android/Bluetooth exits
+   * low-volume "voice call / HFP" mode and plays the Grinch's voice at full Media quality.
+   */
+  const releaseHardwareMic = useCallback(() => {
     setMicLevel(0);
-
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -202,51 +203,88 @@ export function useRecorder({ onUtterance }) {
     }
   }, [stopActiveCapture]);
 
-  const enableMic = useCallback(async () => {
-    if (isEnabledRef.current) return true;
+  const openHardwareMic = useCallback(async () => {
+    if (streamRef.current || openingRef.current) return true;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error('Tu navegador no permite usar el micrófono. Abre la app por HTTPS.');
     }
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
-    streamRef.current = stream;
+    openingRef.current = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
 
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const vadCtx = new AudioCtx();
-    if (vadCtx.state === 'suspended') {
-      await vadCtx.resume().catch(() => {});
+      // If disabled or paused while awaiting getUserMedia, release immediately
+      if (!isEnabledRef.current || isPausedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return false;
+      }
+
+      streamRef.current = stream;
+
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const vadCtx = new AudioCtx();
+      if (vadCtx.state === 'suspended') {
+        await vadCtx.resume().catch(() => {});
+      }
+      const source = vadCtx.createMediaStreamSource(stream);
+      const analyser = vadCtx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.25;
+      source.connect(analyser);
+
+      vadCtxRef.current = vadCtx;
+      analyserRef.current = analyser;
+
+      runVadLoop();
+      return true;
+    } finally {
+      openingRef.current = false;
     }
-    const source = vadCtx.createMediaStreamSource(stream);
-    const analyser = vadCtx.createAnalyser();
-    analyser.fftSize = 512;
-    analyser.smoothingTimeConstant = 0.25;
-    source.connect(analyser);
+  }, [runVadLoop]);
 
-    vadCtxRef.current = vadCtx;
-    analyserRef.current = analyser;
+  const disableMic = useCallback(() => {
+    isEnabledRef.current = false;
+    isPausedRef.current = false;
+    setMicEnabled(false);
+    releaseHardwareMic();
+  }, [releaseHardwareMic]);
+
+  const enableMic = useCallback(async () => {
+    if (isEnabledRef.current && streamRef.current) return true;
     isEnabledRef.current = true;
     isPausedRef.current = false;
     setMicEnabled(true);
 
-    runVadLoop();
-    return true;
-  }, [runVadLoop]);
+    try {
+      await openHardwareMic();
+      return true;
+    } catch (err) {
+      isEnabledRef.current = false;
+      setMicEnabled(false);
+      releaseHardwareMic();
+      throw err;
+    }
+  }, [openHardwareMic, releaseHardwareMic]);
 
   const pauseListening = useCallback(() => {
     isPausedRef.current = true;
-    stopActiveCapture(true);
-    setMicLevel(0);
-  }, [stopActiveCapture]);
+    releaseHardwareMic();
+  }, [releaseHardwareMic]);
 
   const resumeListening = useCallback(() => {
     isPausedRef.current = false;
-  }, []);
+    if (isEnabledRef.current && !streamRef.current) {
+      openHardwareMic().catch((err) => {
+        console.warn('No se pudo reabrir el micro automáticamente:', err);
+      });
+    }
+  }, [openHardwareMic]);
 
   const forceSendNow = useCallback(() => {
     if (isCapturingRef.current) {
