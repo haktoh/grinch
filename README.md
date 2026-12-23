@@ -1,8 +1,16 @@
 # 🎄 El Juicio del Grinch — Especial Día de Reyes
 
-App web interactiva pensada para **iPad (Safari iOS/iPadOS)** donde **Sari** habla por voz con el Grinch para desbloquear 4 regalos físicos numerados del 1 al 4 el Día de Reyes.
+App web interactiva pensada para **iPad (Safari iOS/iPadOS)** y **móvil Android (Chrome)** donde **Sari** habla por voz con el Grinch para desbloquear 4 regalos físicos numerados del 1 al 4 el Día de Reyes.
 
 Toda la documentación y las decisiones de diseño están en [DISENO_GRINCH.md](./DISENO_GRINCH.md).
+
+## Funcionalidades destacadas
+
+- **Conversación manos libres por voz** con detección local de voz (VAD) y liberación automática del micrófono mientras habla el Grinch para mantener el volumen multimedia al máximo en iPad, Android y Bluetooth.
+- **Voz en streaming (Gemini TTS SSE)** con respaldo automático y animación labial reactiva al audio.
+- **Progreso guardado (`localStorage`)**: si la pestaña se recarga o la pantalla se bloquea, el juego permite continuar donde se quedó sin perder paquetes desbloqueados.
+- **Screen Wake Lock**: mantiene la pantalla encendida en iPad y Android durante la partida.
+- **Celebración visual y háptica**: confeti festivo al desbloquear cada paquete (más intenso en el #4), vibración suave en Android y aviso claro para reactivar el micro tras abrir el regalo físico.
 
 ## Requisitos
 

@@ -1,4 +1,5 @@
 export const STORAGE_KEY = 'juicio_grinch_settings_v1';
+export const PROGRESS_STORAGE_KEY = 'juicio_grinch_progress_v1';
 
 export const DEFAULT_SETTINGS = {
   geminiApiKey: import.meta.env.VITE_GEMINI_API_KEY || '',
@@ -158,5 +159,41 @@ export function saveSettings(settings) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   } catch {
     // Ignore storage quota issues
+  }
+}
+
+export function loadProgress() {
+  try {
+    const raw = localStorage.getItem(PROGRESS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const unlockedCount = Number(parsed?.unlockedCount || 0);
+    if (unlockedCount < 0 || unlockedCount > 4) return null;
+    const allowedMoods = ['grumpy', 'mocking', 'defeated'];
+    return {
+      unlockedCount,
+      attemptsOnCurrent: Math.max(0, Number(parsed?.attemptsOnCurrent || 0)),
+      history: Array.isArray(parsed?.history) ? parsed.history.slice(-24) : [],
+      mood: allowedMoods.includes(parsed?.mood) ? parsed.mood : 'mocking',
+      subtitle: typeof parsed?.subtitle === 'string' ? parsed.subtitle : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveProgress(progress) {
+  try {
+    localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(progress));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function clearProgress() {
+  try {
+    localStorage.removeItem(PROGRESS_STORAGE_KEY);
+  } catch {
+    // Ignore
   }
 }

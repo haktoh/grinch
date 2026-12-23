@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  clearProgress,
   INITIAL_GREETING,
+  loadProgress,
   loadSettings,
+  saveProgress,
   saveSettings,
 } from './config/grinchConfig';
 import { askGrinch, synthesizeWithGemini } from './services/geminiService';
@@ -9,6 +12,7 @@ import { playMicTick, playUnlockFanfare } from './services/audioEffects';
 import { useLipSync } from './hooks/useLipSync';
 import { useRecorder } from './hooks/useRecorder';
 import { SnowCanvas } from './components/SnowCanvas';
+import { ConfettiBurst } from './components/ConfettiBurst';
 import { GrinchStage } from './components/GrinchStage';
 import { GrinchCartoon } from './components/GrinchCartoon';
 import { GiftLocks } from './components/GiftLocks';
@@ -17,19 +21,24 @@ import { EmergencyPanel } from './components/EmergencyPanel';
 
 export default function App() {
   const [settings, setSettings] = useState(() => loadSettings());
+  const [savedProgress] = useState(() => loadProgress());
   const [started, setStarted] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
   const [showEmergency, setShowEmergency] = useState(false);
 
-  const [mood, setMood] = useState('mocking');
-  const [subtitle, setSubtitle] = useState('');
+  const [mood, setMood] = useState(() => savedProgress?.mood || 'mocking');
+  const [subtitle, setSubtitle] = useState(() => savedProgress?.subtitle || '');
   const [errorMsg, setErrorMsg] = useState('');
   const [isThinking, setIsThinking] = useState(false);
 
-  const [unlockedCount, setUnlockedCount] = useState(0);
+  const [unlockedCount, setUnlockedCount] = useState(() => savedProgress?.unlockedCount || 0);
   const [justUnlocked, setJustUnlocked] = useState(0);
-  const [attemptsOnCurrent, setAttemptsOnCurrent] = useState(0);
-  const [history, setHistory] = useState([]);
+  const [confettiKey, setConfettiKey] = useState(0);
+  const [unlockedHintGift, setUnlockedHintGift] = useState(0);
+  const [attemptsOnCurrent, setAttemptsOnCurrent] = useState(
+    () => savedProgress?.attemptsOnCurrent || 0
+  );
+  const [history, setHistory] = useState(() => savedProgress?.history || []);
 
   const tapTimesRef = useRef([]);
   const bannerTimerRef = useRef(null);
@@ -64,7 +73,7 @@ export default function App() {
   // Pre-load INITIAL_GREETING while on the welcome screen so tapping "Empezar" is instant (0s)
   // if the user pauses on the title screen; if tapped immediately, we stream instead of blocking!
   useEffect(() => {
-    if (started || (settings.ttsProvider || 'gemini') !== 'gemini') return;
+    if (started || unlockedCount > 0 || history.length > 1 || (settings.ttsProvider || 'gemini') !== 'gemini') return;
     const cacheKey = `${settings.geminiTtsModel || 'gemini-3.8-flash-tts'}|${settings.geminiTtsVoice || 'Algenib'}|${settings.geminiApiKey || 'proxy'}`;
     if (preloadedIntroRef.current.key === cacheKey) return;
 
@@ -86,7 +95,16 @@ export default function App() {
   const showUnlockBanner = useCallback(
     (giftNum) => {
       setJustUnlocked(giftNum);
+      setConfettiKey((k) => k + 1);
+      setUnlockedHintGift(giftNum < 4 ? giftNum : 0);
       playUnlockFanfare(audioCtxRef.current);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(giftNum === 4 ? [90, 60, 90, 60, 160] : [80, 50, 120]);
+        } catch {
+          // Ignore vibration restrictions
+        }
+      }
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       bannerTimerRef.current = setTimeout(() => {
         setJustUnlocked(0);
@@ -193,7 +211,51 @@ export default function App() {
     forceSendNow,
   };
 
-  const needsApiKey = !settings.geminiApiKey;
+  // Persist progress so accidental iPad/Android refresh or lock never loses unlocked gifts
+  useEffect(() => {
+    if (!started) return;
+    saveProgress({
+      unlockedCount,
+      attemptsOnCurrent,
+      history: history.slice(-24),
+      mood,
+      subtitle,
+    });
+  }, [started, unlockedCount, attemptsOnCurrent, history, mood, subtitle]);
+
+  // Keep iPad / Android screen awake while playing
+  useEffect(() => {
+    if (!started || typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+    let wakeLock = null;
+    let active = true;
+
+    const requestLock = async () => {
+      try {
+        if (active && document.visibilityState === 'visible') {
+          wakeLock = await navigator.wakeLock.request('screen');
+        }
+      } catch {
+        // Ignore if battery saver or unsupported browser denies wake lock
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        requestLock();
+      }
+    };
+
+    requestLock();
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (wakeLock) {
+        wakeLock.release().catch(() => {});
+      }
+    };
+  }, [started]);
 
   useEffect(() => {
     return () => {
@@ -224,9 +286,24 @@ export default function App() {
     [pauseListening, speak, scheduleResumeMic]
   );
 
+  const hasSavedProgress = unlockedCount > 0 || history.length > 1;
+
   const handleWakeUp = async () => {
     await ensureAudioContext();
     setStarted(true);
+
+    // If resuming after a refresh/reload, restore state cleanly without replaying intro
+    if (hasSavedProgress) {
+      if (!subtitle) {
+        setSubtitle(
+          unlockedCount >= 4
+            ? '¡Felices Reyes, Sari! Los 4 paquetes ya son tuyos.'
+            : `Seguimos donde lo dejamos, Sari. Activa el micro para pelear por el paquete número ${unlockedCount + 1}.`
+        );
+      }
+      return;
+    }
+
     setMood('mocking');
     setSubtitle(INITIAL_GREETING);
     setHistory([{ role: 'model', text: INITIAL_GREETING }]);
@@ -284,10 +361,13 @@ export default function App() {
     turnGenRef.current += 1;
     stopSpeaking();
     disableMic();
+    clearProgress();
     isBusyRef.current = false;
     setIsThinking(false);
+    setMood('mocking');
     setUnlockedCount(0);
     setJustUnlocked(0);
+    setUnlockedHintGift(0);
     setAttemptsOnCurrent(0);
     setErrorMsg('');
     setHistory([{ role: 'model', text: INITIAL_GREETING }]);
@@ -314,6 +394,7 @@ export default function App() {
 
     if (!micEnabled) {
       stopSpeaking();
+      setUnlockedHintGift(0);
       try {
         const ok = await enableMic();
         if (ok) {
@@ -353,6 +434,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <SnowCanvas />
+      <ConfettiBurst triggerKey={confettiKey} isGrandFinale={unlockedCount >= 4} />
 
       {/* Secret triple-tap zone (top-left corner) */}
       <button
@@ -374,7 +456,7 @@ export default function App() {
           </p>
 
           <button type="button" className="wake-btn" onClick={handleWakeUp}>
-            Empezar
+            {hasSavedProgress ? `Continuar (${unlockedCount}/4)` : 'Empezar'}
           </button>
         </main>
       ) : (
@@ -398,6 +480,11 @@ export default function App() {
 
             {errorMsg && <div className="error-toast">{errorMsg}</div>}
             {lastTtsError && <div className="tts-note">{lastTtsError}</div>}
+            {unlockedHintGift > 0 && !micEnabled && !allUnlocked && (
+              <div className="mic-hint" role="status">
+                Abre el Paquete #{unlockedHintGift} y pulsa «Activar micro» cuando estés lista para el siguiente.
+              </div>
+            )}
 
             <div className="talk-area">
               {allUnlocked ? (
@@ -462,7 +549,7 @@ export default function App() {
       {showConfig && (
         <ConfigModal
           settings={settings}
-          required={needsApiKey && !started}
+          required={false}
           onSave={handleSaveSettings}
           onClose={() => setShowConfig(false)}
         />
