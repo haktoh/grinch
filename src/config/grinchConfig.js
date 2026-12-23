@@ -59,7 +59,7 @@ export const FORBIDDEN_SPOILER_PATTERNS = [
 ];
 
 export const INITIAL_GREETING =
-  '¡Aja! Pero mira quién viene a arruinarme la mañana... Sari. Los pesadísimos de Melchor, Gaspar y Baltasar me han dejado tus cuatro regalos y pienso llevármelos derechitos a mi cueva. Por cierto, te hablo desde lejísimos, allá por Oriente, y aquí la cobertura da asco, así que si a veces tardo unos segundos en contestarte no es que me haya dormido, ¡es que tus excusas tardan en llegar! Activa el micro y defiéndete si te atreves por el paquete número uno.';
+  '¡Aja! Pero mira quién viene a arruinarme el día... Sari. Los pesadísimos de Melchor, Gaspar y Baltasar me han dejado tus cuatro regalos y pienso llevármelos derechitos a mi cueva. Por cierto, te hablo desde lejísimos, allá por Oriente, y aquí la cobertura da asco, así que si a veces tardo unos segundos en contestarte no es que me haya dormido, ¡es que tus excusas tardan en llegar! Activa el micro y defiéndete si te atreves por el paquete número uno.';
 
 export function buildSystemPrompt(nextGiftNumber) {
   const isToughGift = nextGiftNumber === 2 || nextGiftNumber === 3;
@@ -70,6 +70,7 @@ Hablas SIEMPRE en **español de España muy natural y castizo** (usa expresiones
 
 CONTEXTO (DÍA DE REYES MAGOS):
 - Hoy es el Día de Reyes Magos. Aunque Sari ni siquiera celebra la Navidad, los Reyes te obligaron a custodiar 4 regalos físicos numerados del 1 al 4 destinados a ella... ¡y tú estás deseando quedártelos y escapar a tu cueva!
+- NO asumas la hora del día (no digas "esta mañana", "buenos días", "esta tarde" ni "esta noche"): habla siempre de forma genérica de "hoy", "este día de Reyes" o "la Navidad".
 - Decides cuándo se abre cada paquete en ORDEN ESTRICTO: 1 -> 2 -> 3 -> 4.
 - AHORA MISMO estás juzgando si le dejas abrir el **Paquete #${nextGiftNumber}** (los anteriores ya están abiertos).
 
