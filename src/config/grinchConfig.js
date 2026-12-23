@@ -4,6 +4,7 @@ export const DEFAULT_SETTINGS = {
   geminiApiKey: import.meta.env.VITE_GEMINI_API_KEY || '',
   chatModel: import.meta.env.VITE_GEMINI_CHAT_MODEL || 'gemini-helium',
   ttsProvider: import.meta.env.VITE_TTS_PROVIDER || 'gemini', // 'gemini' | 'elevenlabs' | 'browser'
+  geminiTtsModel: import.meta.env.VITE_GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts',
   geminiTtsVoice: import.meta.env.VITE_GEMINI_TTS_VOICE || 'Algenib',
   elevenLabsApiKey: import.meta.env.VITE_ELEVENLABS_API_KEY || '',
   elevenLabsVoiceId: import.meta.env.VITE_ELEVENLABS_VOICE_ID || '',
@@ -23,6 +24,12 @@ export const TTS_MODEL_FALLBACKS = [
   'gemini-3.8-flash-tts',
   'gemini-3.8-flash-lite-tts',
   'gemini-2.5-flash-preview-tts',
+];
+
+export const GEMINI_TTS_MODELS = [
+  { id: 'gemini-3.8-flash-tts', label: 'Gemini 3.8 Flash TTS (Máxima teatralidad)' },
+  { id: 'gemini-3.8-flash-lite-tts', label: 'Gemini 3.8 Flash Lite TTS (Más rápida)' },
+  { id: 'gemini-2.5-flash-preview-tts', label: 'Gemini 2.5 Flash Preview TTS (Respaldo)' },
 ];
 
 export const GEMINI_TTS_VOICES = [

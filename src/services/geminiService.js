@@ -415,12 +415,14 @@ function buildTtsPayload(ttsModel, prompt, voiceName, mode) {
  * Generates expressive Grinch speech using Gemini TTS (returns WAV/audio ArrayBuffer),
  * caching the working model & payload mode so turns 2+ never waste 400/404 round-trips.
  */
-export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib' }) {
+export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib', ttsModel: preferredTtsModel = null }) {
   const prompt = String(text || '').trim();
   if (!prompt) throw new Error('Texto vacío para TTS');
 
   const t0 = performance.now();
-  const candidates = buildModelQueue(null, TTS_MODEL_FALLBACKS, cachedTtsModel);
+  // If user explicitly switched model in Config, honor it first instead of stale cache
+  const effectiveCache = preferredTtsModel && preferredTtsModel !== cachedTtsModel ? null : cachedTtsModel;
+  const candidates = buildModelQueue(preferredTtsModel, TTS_MODEL_FALLBACKS, effectiveCache);
   let lastError = null;
   let attempts = 0;
   const ttsErrors = [];

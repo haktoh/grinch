@@ -304,11 +304,13 @@ export function useLipSync() {
         // Fire all sentence chunks simultaneously, start playing chunk 0 the instant it arrives!
         const chunks = splitIntoSpeechChunks(text);
         const voiceName = settings.geminiTtsVoice || 'Algenib';
+        const ttsModel = settings.geminiTtsModel || 'gemini-3.8-flash-tts';
         const chunkPromises = chunks.map((chunkText) =>
           synthesizeWithGemini({
             apiKey: settings.geminiApiKey,
             text: chunkText,
             voiceName,
+            ttsModel,
           })
         );
 

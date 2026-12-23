@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { GEMINI_TTS_VOICES } from '../config/grinchConfig';
+import { GEMINI_TTS_MODELS, GEMINI_TTS_VOICES } from '../config/grinchConfig';
 
 export function ConfigModal({ settings, onSave, onClose, required = false }) {
   const [draft, setDraft] = useState({ ...settings });
@@ -53,19 +53,35 @@ export function ConfigModal({ settings, onSave, onClose, required = false }) {
           </label>
 
           {draft.ttsProvider === 'gemini' && (
-            <label className="field">
-              <span>Voz de Gemini</span>
-              <select
-                value={draft.geminiTtsVoice}
-                onChange={(e) => setDraft({ ...draft, geminiTtsVoice: e.target.value })}
-              >
-                {GEMINI_TTS_VOICES.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <>
+              <label className="field">
+                <span>Modelo de voz Gemini</span>
+                <select
+                  value={draft.geminiTtsModel || 'gemini-3.8-flash-tts'}
+                  onChange={(e) => setDraft({ ...draft, geminiTtsModel: e.target.value })}
+                >
+                  {GEMINI_TTS_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                <span>Voz de Gemini</span>
+                <select
+                  value={draft.geminiTtsVoice}
+                  onChange={(e) => setDraft({ ...draft, geminiTtsVoice: e.target.value })}
+                >
+                  {GEMINI_TTS_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
           )}
 
           {draft.ttsProvider === 'elevenlabs' && (
