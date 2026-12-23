@@ -35,6 +35,7 @@ export default function App() {
   const bannerTimerRef = useRef(null);
   const resumeTimerRef = useRef(null);
   const isBusyRef = useRef(false);
+  const turnGenRef = useRef(0);
 
   // Keep fresh refs for async VAD callback
   const settingsRef = useRef(settings);
@@ -107,6 +108,7 @@ export default function App() {
   const handleUtterance = useCallback(
     async (result) => {
       if (isBusyRef.current || unlockedCountRef.current >= 4 || !result) return;
+      const myGen = turnGenRef.current;
       isBusyRef.current = true;
       recorderRef.current?.pauseListening();
       playMicTick(audioCtxRef.current, false);
@@ -128,6 +130,9 @@ export default function App() {
           nextGiftNumber,
           attemptsOnCurrentGift: attemptsRef.current,
         });
+
+        // If admin forced unlock or reset while waiting, discard stale reply
+        if (turnGenRef.current !== myGen) return;
 
         setMood(response.mood);
         setSubtitle(response.reply);
@@ -153,13 +158,16 @@ export default function App() {
         // Stream the real Grinch reply immediately
         await speak(response.reply, currentSettings);
       } catch (err) {
+        if (turnGenRef.current !== myGen) return;
         console.error(err);
         setErrorMsg('Vaya, el Grinch se ha atragantado con un trozo de carbón. Inténtalo de nuevo.');
       } finally {
-        setIsThinking(false);
-        isBusyRef.current = false;
-        if (!unlockedNow) {
-          scheduleResumeMic();
+        if (turnGenRef.current === myGen) {
+          setIsThinking(false);
+          isBusyRef.current = false;
+          if (!unlockedNow) {
+            scheduleResumeMic();
+          }
         }
       }
     },
@@ -249,11 +257,17 @@ export default function App() {
 
   const handleForceUnlock = useCallback(async () => {
     if (unlockedCount >= 4) return;
+    turnGenRef.current += 1;
+    stopSpeaking();
+    disableMic();
+    isBusyRef.current = false;
+    setIsThinking(false);
+    setErrorMsg('');
+
     const next = unlockedCount + 1;
     setUnlockedCount(next);
     setAttemptsOnCurrent(0);
     setMood('defeated');
-    disableMic();
     showUnlockBanner(next);
 
     const line =
@@ -264,9 +278,10 @@ export default function App() {
     setSubtitle(line);
     setHistory((prev) => [...prev, { role: 'model', text: line }]);
     await speakSafely(line, settings);
-  }, [unlockedCount, disableMic, showUnlockBanner, speakSafely, settings]);
+  }, [unlockedCount, stopSpeaking, disableMic, showUnlockBanner, speakSafely, settings]);
 
   const handleReset = () => {
+    turnGenRef.current += 1;
     stopSpeaking();
     disableMic();
     isBusyRef.current = false;

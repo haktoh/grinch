@@ -34,6 +34,7 @@ export function useLipSync() {
   const currentUrlRef = useRef(null);
   const speakSessionRef = useRef(0);
   const streamAbortRef = useRef(null);
+  const resolvePendingRef = useRef(null);
 
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [level, setLevel] = useState(0); // Smooth 0..1 amplitude
@@ -106,6 +107,11 @@ export function useLipSync() {
       } catch {
         // Ignore
       }
+    }
+    if (resolvePendingRef.current) {
+      const done = resolvePendingRef.current;
+      resolvePendingRef.current = null;
+      done();
     }
   }, []);
 
@@ -207,7 +213,10 @@ export function useLipSync() {
           setIsSpeaking(true);
 
           return await new Promise((resolve) => {
-            source.onended = () => {
+            const finish = () => {
+              if (resolvePendingRef.current === finish) {
+                resolvePendingRef.current = null;
+              }
               if (rafRef.current) {
                 cancelAnimationFrame(rafRef.current);
                 rafRef.current = null;
@@ -219,6 +228,8 @@ export function useLipSync() {
               }
               resolve();
             };
+            resolvePendingRef.current = finish;
+            source.onended = finish;
             startAnalyserLoop(analyser);
             source.start(0);
           });
@@ -318,8 +329,14 @@ export function useLipSync() {
       let pendingCount = 0;
       let resolvePlaybackDone;
       const playbackDonePromise = new Promise((resolve) => {
-        resolvePlaybackDone = resolve;
+        resolvePlaybackDone = () => {
+          if (resolvePendingRef.current === resolvePlaybackDone) {
+            resolvePendingRef.current = null;
+          }
+          resolve();
+        };
       });
+      resolvePendingRef.current = resolvePlaybackDone;
 
       const maybeFinish = () => {
         if (streamFinished && pendingCount <= 0) {
