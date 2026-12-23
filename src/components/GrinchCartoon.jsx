@@ -315,12 +315,14 @@ export function GrinchCartoon({
             <path d="M 332 208 C 344 226, 340 252, 324 274" strokeWidth="1.4" opacity="0.8" />
           </g>
 
-          {/* Subtle chin fold crease */}
-          <path
-            d={`M 216 ${chinPointY - 14} C 232 ${chinPointY - 8}, 248 ${chinPointY - 8}, 264 ${chinPointY - 14}`}
-            strokeWidth="1.8"
-            opacity="0.8"
-          />
+          {/* Subtle chin fold crease (only when smiling/talking, never under the defeated frown) */}
+          {!isDefeated && (
+            <path
+              d={`M 216 ${chinPointY - 14} C 232 ${chinPointY - 8}, 248 ${chinPointY - 8}, 264 ${chinPointY - 14}`}
+              strokeWidth="1.8"
+              opacity="0.8"
+            />
+          )}
         </g>
 
         {/* === LEFT EYE (Narrow slanted hooded yellow eye + vertical red iris) === */}
@@ -417,14 +419,16 @@ export function GrinchCartoon({
           strokeLinejoin="round"
         />
 
-        {/* === HUGE PUFFED UPPER MUZZLE PHILTRUM (Sweeps down into the chin smile!) === */}
-        <path
-          d={`M 216 258 C 208 286, 210 308, 228 ${mouthOpen > 0.04 ? 320 - mouthOpen * 5 : chinPointY - 14}`}
-          fill="none"
-          stroke="#111209"
-          strokeWidth="2.6"
-          strokeLinecap="round"
-        />
+        {/* === HUGE PUFFED UPPER MUZZLE PHILTRUM (Only when smiling/talking so it never crosses the frown) === */}
+        {!isDefeated && (
+          <path
+            d={`M 216 258 C 208 286, 210 308, 228 ${mouthOpen > 0.04 ? 320 - mouthOpen * 5 : chinPointY - 14}`}
+            fill="none"
+            stroke="#111209"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+        )}
 
         {/* === MOUTH & LEGENDARY 1966 EVIL GRIN === */}
         {mouthOpen > 0.04 ? (
