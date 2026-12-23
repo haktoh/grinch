@@ -59,25 +59,31 @@ export default function App() {
   } = useLipSync();
 
   const recorderRef = useRef(null);
-  const preloadedIntroRef = useRef({ key: '', promise: null });
+  const preloadedIntroRef = useRef({ key: '', audio: null });
   const reactionCacheRef = useRef([]);
   const reactionIndexRef = useRef(0);
   const reactionLoadingRef = useRef(false);
 
   // Pre-load INITIAL_GREETING while on the welcome screen so tapping "Empezar" is instant (0s)
+  // if the user pauses on the title screen; if tapped immediately, we stream instead of blocking!
   useEffect(() => {
     if (started || (settings.ttsProvider || 'gemini') !== 'gemini') return;
     const cacheKey = `${settings.geminiTtsModel || 'gemini-3.8-flash-tts'}|${settings.geminiTtsVoice || 'Algenib'}|${settings.geminiApiKey || 'proxy'}`;
-    if (preloadedIntroRef.current.key === cacheKey && preloadedIntroRef.current.promise) return;
+    if (preloadedIntroRef.current.key === cacheKey) return;
 
-    const promise = synthesizeWithGemini({
+    preloadedIntroRef.current = { key: cacheKey, audio: null };
+    synthesizeWithGemini({
       apiKey: settings.geminiApiKey,
       text: INITIAL_GREETING,
       voiceName: settings.geminiTtsVoice || 'Algenib',
       ttsModel: settings.geminiTtsModel || 'gemini-3.8-flash-tts',
-    }).catch(() => null);
-
-    preloadedIntroRef.current = { key: cacheKey, promise };
+    })
+      .then((audio) => {
+        if (preloadedIntroRef.current.key === cacheKey && audio) {
+          preloadedIntroRef.current.audio = audio;
+        }
+      })
+      .catch(() => {});
   }, [started, settings.ttsProvider, settings.geminiTtsModel, settings.geminiTtsVoice, settings.geminiApiKey]);
 
   // Lazily warm up short 1s Grinch reaction grunts in the background (reused across turns)
@@ -237,7 +243,7 @@ export default function App() {
     saveSettings(next);
     // Clear cached reaction grunts if voice/model changed
     reactionCacheRef.current = [];
-    preloadedIntroRef.current = { key: '', promise: null };
+    preloadedIntroRef.current = { key: '', audio: null };
     setShowConfig(false);
     setErrorMsg('');
   };
@@ -264,15 +270,12 @@ export default function App() {
     // Pre-cache first 1s reaction grunt in the background so Turn #1 has instant feedback
     warmUpReactions();
 
-    // Use preloaded intro audio if available for 0s startup!
-    if ((settings.ttsProvider || 'gemini') === 'gemini' && preloadedIntroRef.current.promise) {
+    // Use preloaded intro audio ONLY if already finished (0ms!); otherwise stream immediately!
+    if ((settings.ttsProvider || 'gemini') === 'gemini' && preloadedIntroRef.current.audio) {
       pauseListening();
       try {
-        const preloaded = await preloadedIntroRef.current.promise;
-        if (preloaded) {
-          await playCachedAudio(preloaded);
-          return;
-        }
+        await playCachedAudio(preloadedIntroRef.current.audio);
+        return;
       } finally {
         scheduleResumeMic();
       }
