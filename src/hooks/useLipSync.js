@@ -2,8 +2,42 @@ import { useCallback, useRef, useState } from 'react';
 import { synthesizeWithElevenLabs, synthesizeWithGemini } from '../services/geminiService';
 
 /**
+ * Splits a multi-sentence reply into balanced speech chunks so chunk #1
+ * starts playing in ~1.5-2.5s while chunks #2+ synthesize in parallel.
+ */
+function splitIntoSpeechChunks(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return [];
+  if (clean.length <= 105) return [clean];
+
+  const rawSentences = clean
+    .split(/(?<=[.!?…])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (rawSentences.length <= 1) return [clean];
+
+  const chunks = [];
+  for (const sentence of rawSentences) {
+    if (chunks.length === 0) {
+      chunks.push(sentence);
+    } else if (chunks[chunks.length - 1].length < 40) {
+      // Merge tiny exclamations like "¡Aja!" into the first sentence for natural acting
+      chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${sentence}`;
+    } else if (chunks.length >= 3) {
+      // Cap at 3 chunks so we keep prosody smooth and API calls tight
+      chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${sentence}`;
+    } else {
+      chunks.push(sentence);
+    }
+  }
+
+  return chunks;
+}
+
+/**
  * Safari-safe audio playback with smooth amplitude tracking (0..1)
- * instead of exaggerated mouth flapping.
+ * and parallel sentence pipelining for low time-to-first-audio.
  */
 export function useLipSync() {
   const audioCtxRef = useRef(null);
@@ -12,6 +46,7 @@ export function useLipSync() {
   const rafRef = useRef(null);
   const fallbackIntervalRef = useRef(null);
   const currentUrlRef = useRef(null);
+  const speakSessionRef = useRef(0);
 
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [level, setLevel] = useState(0); // Smooth 0..1 amplitude
@@ -32,7 +67,7 @@ export function useLipSync() {
     return audioCtxRef.current;
   }, []);
 
-  const stopSpeaking = useCallback(() => {
+  const stopActivePlaybackNodes = useCallback(() => {
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -74,9 +109,14 @@ export function useLipSync() {
         // Ignore
       }
     }
+  }, []);
+
+  const stopSpeaking = useCallback(() => {
+    speakSessionRef.current += 1;
+    stopActivePlaybackNodes();
     setLevel(0);
     setIsSpeaking(false);
-  }, []);
+  }, [stopActivePlaybackNodes]);
 
   const speakWithBrowserFallback = useCallback(
     (text) => {
@@ -85,7 +125,7 @@ export function useLipSync() {
           resolve();
           return;
         }
-        stopSpeaking();
+        stopActivePlaybackNodes();
 
         const utter = new SpeechSynthesisUtterance(text);
         utter.lang = 'es-ES';
@@ -123,13 +163,13 @@ export function useLipSync() {
         window.speechSynthesis.speak(utter);
       });
     },
-    [stopSpeaking]
+    [stopActivePlaybackNodes]
   );
 
   const playAudioBuffer = useCallback(
-    async (arrayBuffer, mimeType = 'audio/wav') => {
+    async (arrayBuffer, mimeType = 'audio/wav', { keepSpeakingOnEnd = false } = {}) => {
       const ctx = await ensureAudioContext();
-      stopSpeaking();
+      stopActivePlaybackNodes();
 
       // Primary path: Web Audio API decode + smooth AnalyserNode RMS
       if (ctx) {
@@ -158,7 +198,6 @@ export function useLipSync() {
             }
             const rms = Math.sqrt(sum / dataArray.length);
             const target = Math.min(1, rms * 3.6);
-            // Smooth asymmetric envelope: snappy open on syllables, natural close between words
             const alpha = target > smoothLevel ? 0.44 : 0.22;
             smoothLevel += (target - smoothLevel) * alpha;
             setLevel(smoothLevel);
@@ -173,7 +212,9 @@ export function useLipSync() {
               }
               sourceRef.current = null;
               setLevel(0);
-              setIsSpeaking(false);
+              if (!keepSpeakingOnEnd) {
+                setIsSpeaking(false);
+              }
               resolve();
             };
             rafRef.current = requestAnimationFrame(tick);
@@ -207,7 +248,9 @@ export function useLipSync() {
             fallbackIntervalRef.current = null;
           }
           setLevel(0);
-          setIsSpeaking(false);
+          if (!keepSpeakingOnEnd) {
+            setIsSpeaking(false);
+          }
           if (currentUrlRef.current) {
             URL.revokeObjectURL(currentUrlRef.current);
             currentUrlRef.current = null;
@@ -228,11 +271,15 @@ export function useLipSync() {
         });
       });
     },
-    [ensureAudioContext, stopSpeaking]
+    [ensureAudioContext, stopActivePlaybackNodes]
   );
 
   const speak = useCallback(
     async (text, settings) => {
+      const mySession = speakSessionRef.current + 1;
+      speakSessionRef.current = mySession;
+      stopActivePlaybackNodes();
+
       const provider = settings.ttsProvider || 'gemini';
       setLastTtsError('');
 
@@ -248,25 +295,46 @@ export function useLipSync() {
             voiceId: settings.elevenLabsVoiceId,
             text,
           });
+          if (speakSessionRef.current !== mySession) return;
           await playAudioBuffer(audioBuffer, 'audio/mpeg');
           return;
         }
 
-        const { buffer, mimeType } = await synthesizeWithGemini({
-          apiKey: settings.geminiApiKey,
-          text,
-          voiceName: settings.geminiTtsVoice || 'Algenib',
-        });
-        await playAudioBuffer(buffer, mimeType);
+        // Parallel sentence pipelining for Gemini TTS:
+        // Fire all sentence chunks simultaneously, start playing chunk 0 the instant it arrives!
+        const chunks = splitIntoSpeechChunks(text);
+        const voiceName = settings.geminiTtsVoice || 'Algenib';
+        const chunkPromises = chunks.map((chunkText) =>
+          synthesizeWithGemini({
+            apiKey: settings.geminiApiKey,
+            text: chunkText,
+            voiceName,
+          })
+        );
+
+        for (let i = 0; i < chunkPromises.length; i++) {
+          if (speakSessionRef.current !== mySession) return;
+          const { buffer, mimeType } = await chunkPromises[i];
+          if (speakSessionRef.current !== mySession) return;
+          await playAudioBuffer(buffer, mimeType, {
+            keepSpeakingOnEnd: i < chunkPromises.length - 1,
+          });
+        }
         return;
       } catch (err) {
+        if (speakSessionRef.current !== mySession) return;
         const msg = err?.message || 'Error desconocido en TTS';
         console.warn('TTS falló, usando voz del navegador como fallback:', err);
         setLastTtsError(`Usando voz local (${msg})`);
         await speakWithBrowserFallback(text);
+      } finally {
+        if (speakSessionRef.current === mySession) {
+          setLevel(0);
+          setIsSpeaking(false);
+        }
       }
     },
-    [playAudioBuffer, speakWithBrowserFallback]
+    [playAudioBuffer, speakWithBrowserFallback, stopActivePlaybackNodes]
   );
 
   return {
