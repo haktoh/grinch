@@ -25,10 +25,12 @@ export function EmergencyPanel({
           Desbloqueados: <strong>{unlockedCount} / 4</strong>. Úsalo si el Grinch se pone cabezota o falla el micro.
         </p>
 
-        <p className="emergency-desc" style={{ fontSize: '0.78rem', opacity: 0.85 }}>
+        <p className="emergency-desc" style={{ fontSize: '0.78rem', opacity: 0.85, wordBreak: 'break-word' }}>
           Chat: <strong>{diag.chatModel}</strong> ({(diag.chatMs / 1000).toFixed(1)}s, {diag.chatAttempts}x)
+          {diag.chatLog ? <><br />Fallos chat: {diag.chatLog}</> : null}
           <br />
           Voz: <strong>{diag.ttsModel}</strong> ({(diag.ttsMs / 1000).toFixed(1)}s, {diag.ttsAttempts}x)
+          {diag.ttsLog ? <><br />Fallos voz: {diag.ttsLog}</> : null}
         </p>
 
         <div className="emergency-actions">

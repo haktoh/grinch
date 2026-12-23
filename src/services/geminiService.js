@@ -14,9 +14,11 @@ const lastDiagnostics = {
   chatModel: '-',
   chatMs: 0,
   chatAttempts: 0,
+  chatLog: '',
   ttsModel: '-',
   ttsMs: 0,
   ttsAttempts: 0,
+  ttsLog: '',
 };
 
 export function getLastDiagnostics() {
@@ -210,6 +212,7 @@ export async function askGrinch({
   const candidates = buildModelQueue(model, CHAT_MODEL_FALLBACKS, cachedChatModel);
   let lastError = null;
   let attempts = 0;
+  const chatErrors = [];
 
   for (const candidateModel of candidates) {
     attempts += 1;
@@ -272,6 +275,7 @@ export async function askGrinch({
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
         console.warn(`Modelo de chat ${candidateModel} falló (${res.status}), probando respaldo...`, errText.slice(0, 140));
+        chatErrors.push(`${candidateModel}:${res.status}`);
         lastError = new Error(`Gemini chat error (${candidateModel} / ${res.status}): ${errText.slice(0, 140)}`);
         continue;
       }
@@ -281,6 +285,7 @@ export async function askGrinch({
       const textPart = parts.find((p) => typeof p.text === 'string' && !p.thought) || parts.find((p) => typeof p.text === 'string');
       const rawText = textPart?.text;
       if (!rawText) {
+        chatErrors.push(`${candidateModel}:empty`);
         lastError = new Error(`Gemini (${candidateModel}) no devolvió texto.`);
         continue;
       }
@@ -289,6 +294,7 @@ export async function askGrinch({
       lastDiagnostics.chatModel = candidateModel;
       lastDiagnostics.chatMs = Math.round(performance.now() - t0);
       lastDiagnostics.chatAttempts = attempts;
+      lastDiagnostics.chatLog = chatErrors.join(', ');
       console.info(`[Grinch Chat] ${candidateModel} en ${lastDiagnostics.chatMs}ms (${attempts} intentos)`);
 
       return parseGrinchJson(rawText, nextGiftNumber);
@@ -412,6 +418,7 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
   const candidates = buildModelQueue(null, TTS_MODEL_FALLBACKS, cachedTtsModel);
   let lastError = null;
   let attempts = 0;
+  const ttsErrors = [];
 
   for (const ttsModel of candidates) {
     const isLegacy25 = ttsModel.includes('2.5');
@@ -439,6 +446,8 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
         if (!res.ok) {
           const errText = await res.text().catch(() => '');
           console.warn(`TTS ${ttsModel} (${mode}) falló (${res.status}):`, errText.slice(0, 140));
+          const shortReason = errText.replace(/\s+/g, ' ').slice(0, 80);
+          ttsErrors.push(`${ttsModel}[${mode}]:${res.status} ${shortReason}`);
           lastError = new Error(`TTS ${ttsModel} (${res.status})`);
           // Only retry other payload modes on 400; for 404/429/500 skip straight to next model
           if (res.status === 400) continue;
@@ -448,6 +457,7 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
         const data = await res.json();
         const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
         if (!part) {
+          ttsErrors.push(`${ttsModel}[${mode}]:no-audio`);
           lastError = new Error(`TTS ${ttsModel} sin audio`);
           break;
         }
@@ -457,6 +467,7 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
         lastDiagnostics.ttsModel = `${ttsModel} (${mode})`;
         lastDiagnostics.ttsMs = Math.round(performance.now() - t0);
         lastDiagnostics.ttsAttempts = attempts;
+        lastDiagnostics.ttsLog = ttsErrors.join(' | ');
         console.info(`[Grinch TTS] ${ttsModel} (${mode}) en ${lastDiagnostics.ttsMs}ms (${attempts} intentos)`);
 
         const mime = part.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
