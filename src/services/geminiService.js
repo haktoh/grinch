@@ -304,6 +304,7 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
           generationConfig: {
             responseModalities: ['AUDIO'],
             speechConfig: {
+              languageCode: 'es-ES',
               voiceConfig: {
                 prebuiltVoiceConfig: { voiceName },
               },
@@ -327,6 +328,7 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
           generationConfig: {
             responseModalities: ['AUDIO'],
             speechConfig: {
+              languageCode: 'es-ES',
               voiceConfig: {
                 prebuiltVoiceConfig: { voiceName },
               },
@@ -344,7 +346,7 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
         }
       );
 
-      // If a model rejects speechMetadata (400), retry cleanly without it
+      // If a model rejects speechMetadata (400), retry cleanly keeping languageCode: 'es-ES'
       if (!res.ok && res.status === 400 && !isLegacy25) {
         const plainBody = {
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -356,6 +358,29 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(plainBody),
+          }
+        );
+      }
+
+      // If a model also rejects languageCode (400), retry once without languageCode
+      if (!res.ok && res.status === 400) {
+        const minimalBody = {
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
+              },
+            },
+          },
+        };
+        res = await fetch(
+          `${GEMINI_BASE_URL}/${ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(minimalBody),
           }
         );
       }

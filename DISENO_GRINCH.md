@@ -68,7 +68,7 @@ En cualquier momento, Héctor tiene un **botón secreto de emergencia**: triple 
 
 - **Chat (escuchar a Sari → JSON):** empieza por **`gemini-helium`** con `thinkingConfig: { thinkingLevel: 'low' }` para evitar la latencia del *thinking* `high` por defecto manteniendo ingenio y cumplimiento de reglas. Cadena de respaldo automática:
   `gemini-helium` → `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-2.5-flash` (con `thinkingBudget: 0`).
-- **¿Se puede poner voz de Grinch con Gemini?** **Sí, bastante conseguida.** La app usa **`gemini-3.8-flash-lite-tts`** primero para mínima latencia (con respaldo automático a `gemini-3.8-flash-tts` y `gemini-2.5-flash-preview-tts`), que permite:
+- **¿Se puede poner voz de Grinch con Gemini?** **Sí, bastante conseguida.** La app usa **`gemini-3.8-flash-tts`** con `languageCode: 'es-ES'` en `speechConfig` para forzar español de España con distinción `c`/`z` (con respaldo automático a `gemini-3.8-flash-lite-tts` y `gemini-2.5-flash-preview-tts`), que permite:
   1. Elegir una voz masculina grave/áspera (`Algenib`, `Charon`, `Fenrir` u `Orus`).
   2. Pasarle una **instrucción de estilo en lenguaje natural** junto al texto: *"Lee esto en español de España como un villano gruñón, sarcástico, teatral y con voz grave, rasposa y pícara, al estilo del Grinch"*.
 - **Nota técnica importante para iPad Safari:** Gemini TTS devuelve audio PCM crudo (`audio/L16;rate=24000`). La app le añade automáticamente una cabecera **WAV (44 bytes)** en memoria para que Safari en iPad lo reproduzca sin fallos y lo pase por el `AnalyserNode` para mover la boca del personaje.

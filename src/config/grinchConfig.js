@@ -18,10 +18,10 @@ export const CHAT_MODEL_FALLBACKS = [
   'gemini-2.5-flash',
 ];
 
-// Lite TTS first for lowest conversational latency
+// Flash TTS first for best Castilian Spanish (es-ES) Grinch acting, Lite as fast fallback
 export const TTS_MODEL_FALLBACKS = [
-  'gemini-3.8-flash-lite-tts',
   'gemini-3.8-flash-tts',
+  'gemini-3.8-flash-lite-tts',
   'gemini-2.5-flash-preview-tts',
 ];
 
