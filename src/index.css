@@ -714,17 +714,15 @@ body,
   }
 
   .stage-column {
-    gap: 0.55rem;
+    gap: 0.65rem;
   }
 
   .grinch-stage {
-    flex: 1;
     gap: 0.45rem;
   }
 
   .grinch-frame {
-    height: calc(100% - 26px);
-    max-height: 310px;
+    height: clamp(180px, 35dvh, 310px);
     border-radius: 20px;
   }
 
@@ -733,9 +731,10 @@ body,
   }
 
   .subtitle-box {
+    flex: 0 1 auto;
     min-height: 54px;
-    max-height: 112px;
-    padding: 0.65rem 0.85rem;
+    max-height: min(28dvh, 210px);
+    padding: 0.7rem 0.9rem;
     border-radius: 14px;
   }
 
