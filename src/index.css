@@ -171,9 +171,12 @@ body,
   .game-layout {
     grid-template-columns: minmax(0, 1.15fr) minmax(290px, 0.85fr);
     grid-template-rows: minmax(0, 1fr);
-    gap: 2rem;
+    gap: 2.25rem;
     padding: 1.75rem 2.5rem;
     align-items: center;
+    width: 100%;
+    max-width: 1280px;
+    margin: 0 auto;
   }
 }
 
@@ -182,7 +185,7 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.9rem;
+  gap: 1.15rem;
   min-height: 0;
   height: 100%;
 }
@@ -190,7 +193,7 @@ body,
 /* Grinch Stage */
 .grinch-stage {
   position: relative;
-  flex: 1;
+  flex: 0 1 auto;
   width: 100%;
   min-height: 0;
   display: flex;
@@ -202,14 +205,20 @@ body,
 
 .grinch-frame {
   position: relative;
-  height: calc(100% - 34px);
-  max-height: 460px;
+  height: clamp(220px, 44dvh, 440px);
+  max-width: 100%;
   aspect-ratio: 500 / 540;
   border-radius: 26px;
   border: 2px solid rgba(188, 146, 255, 0.24);
   overflow: hidden;
   background: #2e1849;
   transition: box-shadow 0.16s ease;
+}
+
+@media (min-width: 820px) and (orientation: landscape) {
+  .grinch-frame {
+    height: clamp(240px, 50dvh, 460px);
+  }
 }
 
 .grinch-cartoon-svg {
@@ -279,16 +288,31 @@ body,
   width: 100%;
   max-width: 640px;
   min-height: 68px;
-  max-height: 145px;
+  max-height: min(32dvh, 280px);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 0.9rem 1.2rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 224, 150, 0.28) transparent;
+  padding: 0.95rem 1.25rem;
   border-radius: 16px;
   background: rgba(15, 4, 6, 0.72);
   border: 1px solid rgba(255, 224, 150, 0.16);
   display: flex;
   flex-direction: column;
   text-align: center;
+}
+
+.subtitle-box::-webkit-scrollbar {
+  width: 6px;
+}
+
+.subtitle-box::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.subtitle-box::-webkit-scrollbar-thumb {
+  background: rgba(255, 224, 150, 0.28);
+  border-radius: 999px;
 }
 
 .subtitle-box p {
@@ -694,6 +718,7 @@ body,
   }
 
   .grinch-stage {
+    flex: 1;
     gap: 0.45rem;
   }
 
