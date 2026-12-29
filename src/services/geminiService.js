@@ -130,12 +130,21 @@ function containsForbiddenSpoiler(text) {
   return FORBIDDEN_SPOILER_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
+const ANTI_SPOILER_FALLBACKS = [
+  'Buen intento, Sari, pero de lo que hay dentro no pienso soltar ni una palabra. Cúrrate mejor tus argumentos.',
+  '¿Crees que nací ayer? No voy a darte ni una sola pista de ese paquete. Sigue intentándolo.',
+  'Eso es secreto de estado grinchiano, Sari. Cambia de estrategia si quieres acercarte al lazo.',
+];
+
+let antiSpoilerIdx = 0;
+
 function parseGrinchJson(rawText, nextGiftNumber) {
   let cleaned = String(rawText || '').trim();
   if (cleaned.startsWith('```')) {
     cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
   }
   const parsed = JSON.parse(cleaned);
+  const userTranscript = String(parsed.user_transcript || '').trim();
   let reply = String(parsed.reply || '').trim() || 'Mmm... no te he oído bien. Repítemelo más alto.';
   const allowedMoods = ['grumpy', 'mocking', 'defeated'];
   let mood = allowedMoods.includes(parsed.mood) ? parsed.mood : 'grumpy';
@@ -149,26 +158,26 @@ function parseGrinchJson(rawText, nextGiftNumber) {
   // Hard anti-spoiler shield
   if (containsForbiddenSpoiler(reply)) {
     console.warn('Filtro antispoiler activado; bloqueando respuesta:', reply);
-    reply =
-      '¡Ja! Ni sueñes que voy a soltar prenda sobre ese paquete, Sari. Cúrrate un poco más tu defensa si quieres verlo abierto.';
+    reply = ANTI_SPOILER_FALLBACKS[antiSpoilerIdx % ANTI_SPOILER_FALLBACKS.length];
+    antiSpoilerIdx += 1;
     mood = 'mocking';
     unlockGift = 0;
   }
 
-  return { reply, mood, unlock_gift: unlockGift };
+  return { user_transcript: userTranscript, reply, mood, unlock_gift: unlockGift };
 }
 
 /**
- * Builds model-appropriate thinkingConfig for minimum latency:
- * - Gemini Helium / 4.x / 3.8: thinkingLevel: 'minimal' (fastest, avoids slow default 'high')
- * - Legacy Gemini 2.5: thinkingBudget: 0
+ * Builds model-appropriate thinkingConfig balancing intelligence/spelling and latency:
+ * - Gemini Helium / 4.x / 3.8: thinkingLevel: 'low' (avoids typos and robotic repetition from 'minimal')
+ * - Legacy Gemini 2.5: thinkingBudget: 256
  */
 function getThinkingConfig(candidateModel) {
   const m = String(candidateModel || '').toLowerCase();
   if (m.includes('2.5')) {
-    return { thinkingBudget: 0 };
+    return { thinkingBudget: 256 };
   }
-  return { thinkingLevel: 'minimal' };
+  return { thinkingLevel: 'low' };
 }
 
 /**
@@ -190,7 +199,7 @@ export async function askGrinch({
 
   const contents = [];
 
-  for (const turn of history.slice(-10)) {
+  for (const turn of history.slice(-14)) {
     contents.push({
       role: turn.role,
       parts: [{ text: turn.text }],
@@ -201,7 +210,7 @@ export async function askGrinch({
     role: 'user',
     parts: [
       {
-        text: `[Turno ${attemptsOnCurrentGift + 1} intentando desbloquear el Paquete #${nextGiftNumber}]. Escucha el audio de Sari y responde como el Grinch en el JSON estricto indicado. Si no entiendes el audio o está en silencio, búrlate un poco y pídele que vuelva a hablar más claro manteniendo unlock_gift: 0.`,
+        text: `[Turno ${attemptsOnCurrentGift + 1} del Paquete #${nextGiftNumber}]. Escucha atentamente el audio de Sari. Transcribe brevemente lo que ha dicho en "user_transcript" y respóndele de forma natural e ingeniosa reaccionando directamente a SUS palabras, sin repetir frases ni argumentos que ya usaste arriba. Si no entiendes el audio o está en silencio, pídele con humor que vuelva a hablar manteniendo unlock_gift: 0.`,
       },
       {
         inlineData: {
@@ -213,16 +222,17 @@ export async function askGrinch({
   });
 
   const baseGenerationConfig = {
-    temperature: 0.95,
+    temperature: 0.85,
     responseMimeType: 'application/json',
     responseSchema: {
       type: 'OBJECT',
       properties: {
+        user_transcript: { type: 'STRING' },
         reply: { type: 'STRING' },
         mood: { type: 'STRING', enum: ['grumpy', 'mocking', 'defeated'] },
         unlock_gift: { type: 'INTEGER' },
       },
-      required: ['reply', 'mood', 'unlock_gift'],
+      required: ['user_transcript', 'reply', 'mood', 'unlock_gift'],
     },
   };
 
@@ -249,24 +259,7 @@ export async function askGrinch({
     try {
       let res = await callGeminiGenerateContent(candidateModel, body, apiKey);
 
-      // If a model rejects 'minimal' (400), retry with 'low' before dropping thinkingConfig
-      if (!res.ok && res.status === 400 && !candidateModel.includes('2.5')) {
-        attempts += 1;
-        res = await callGeminiGenerateContent(
-          candidateModel,
-          {
-            systemInstruction,
-            contents,
-            generationConfig: {
-              ...baseGenerationConfig,
-              thinkingConfig: { thinkingLevel: 'low' },
-            },
-          },
-          apiKey
-        );
-      }
-
-      // If still 400, retry cleanly without thinkingConfig
+      // If a model rejects thinkingConfig (400), retry cleanly without it
       if (!res.ok && res.status === 400) {
         attempts += 1;
         res = await callGeminiGenerateContent(

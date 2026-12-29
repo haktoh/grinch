@@ -155,9 +155,13 @@ export default function App() {
         setMood(response.mood);
         setSubtitle(response.reply);
 
+        const sariLine = response.user_transcript
+          ? `Sari (Paquete #${nextGiftNumber}): "${response.user_transcript}"`
+          : `[Audio hablado por Sari intentando desbloquear el Paquete #${nextGiftNumber}]`;
+
         const newHistory = [
           ...currentHistory,
-          { role: 'user', text: `[Audio hablado por Sari intentando desbloquear el Paquete #${nextGiftNumber}]` },
+          { role: 'user', text: sariLine },
           { role: 'model', text: response.reply },
         ];
         setHistory(newHistory);
