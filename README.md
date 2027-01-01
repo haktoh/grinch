@@ -8,7 +8,7 @@ Toda la documentación y las decisiones de diseño están en [DISENO_GRINCH.md](
 
 - **Diseño adaptable (móvil, iPad y PC)**: layout compacto en móvil y centrado en bloque (Grinch + subtítulos amplios sin cortes innecesarios) en iPad y pantallas de escritorio.
 
-- **Conversación manos libres por voz** con detección local de voz (VAD) y liberación automática del micrófono mientras habla el Grinch para mantener el volumen multimedia al máximo en iPad, Android y Bluetooth.
+- **Conversación manos libres por voz** con detección local de voz (VAD adaptativo) que se ajusta al ruido ambiente, tolera pausas naturales (~1,45 s) sin cortar a mitad de frase, evita descartes silenciosos y libera automáticamente el micrófono mientras habla el Grinch para mantener el volumen multimedia al máximo en iPad, Android y Bluetooth.
 - **Voz en streaming (Gemini TTS SSE)** con respaldo automático y animación labial reactiva al audio.
 - **Conversación real con memoria**: guarda la transcripción breve de lo que dice Sari (`user_transcript`) en el historial, evita repetir frases o argumentos dentro del mismo paquete, usa `thinkingLevel: 'low'` (y `temperature: 0.85`) para mayor ingenio y ortografía correcta en español de España.
 - **Progreso guardado (`localStorage`)**: si la pestaña se recarga o la pantalla se bloquea, el juego permite continuar donde se quedó sin perder paquetes desbloqueados.
@@ -45,5 +45,6 @@ npm run dev
 
 Haz **3 toques rápidos en la esquina superior izquierda** para:
 - Desbloquear el siguiente regalo manualmente si el Grinch se pone cabezota o falla el micro.
+- Ver diagnósticos rápidos de chat, voz y micrófono (ruido base, último envío y último descarte si lo hubo).
 - Abrir la configuración (API Key, voz de TTS, sensibilidad de lip-sync).
 - Reiniciar la partida.

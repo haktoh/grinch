@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 function pickSupportedMimeType() {
   if (typeof MediaRecorder === 'undefined') return '';
-  const candidates = [
-    'audio/mp4',
-    'audio/webm;codecs=opus',
-    'audio/webm',
-    'audio/aac',
-    'audio/ogg;codecs=opus',
-  ];
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isAppleSafari =
+    /iPad|iPhone|iPod/.test(ua) || (/safari/i.test(ua) && !/chrome|crios|android/i.test(ua));
+
+  const candidates = isAppleSafari
+    ? ['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm']
+    : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/aac'];
+
   for (const type of candidates) {
     if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(type)) {
       return type;
@@ -17,18 +18,35 @@ function pickSupportedMimeType() {
   return '';
 }
 
-// Local VAD tuning (zero network / zero tokens during silence)
-const SPEECH_START_THRESHOLD = 0.028;
-const SPEECH_CONTINUE_THRESHOLD = 0.022;
-const SILENCE_TO_SEND_MS = 950;
-const MIN_SPEECH_MS = 350;
-const MAX_UTTERANCE_MS = 25000;
+// Local adaptive VAD tuning (zero network / zero tokens during silence)
+const VAD_TICK_MS = 40;
+const INITIAL_NOISE_FLOOR = 0.012;
+const MIN_START_THRESHOLD = 0.022;
+const MIN_CONTINUE_THRESHOLD = 0.014;
+const START_NOISE_MULTIPLIER = 2.4;
+const CONTINUE_NOISE_MULTIPLIER = 1.55;
+const SILENCE_TO_SEND_MS = 1450; // Tolerates natural pauses mid-sentence
+const MIN_CAPTURE_MS = 260;
+const MIN_VOICED_MS = 70; // Forgiving: avoids dropping short words or soft consonants
+const MIN_BLOB_BYTES = 200;
+const MAX_UTTERANCE_MS = 30000;
+
+let lastRecorderDiag = {
+  lastSent: null,
+  lastDiscard: null,
+  noiseFloor: INITIAL_NOISE_FLOOR,
+};
+
+export function getLastRecorderDiagnostics() {
+  return { ...lastRecorderDiag };
+}
 
 /**
- * Hands-free local VAD recorder with manual "send now" override.
- * Keeps the mic stream open while enabled, monitors RMS volume locally,
- * auto-records when voice starts, and auto-sends after ~1.25s of silence.
- * Pauses automatically while the Grinch is thinking or speaking to avoid echo.
+ * Hands-free local adaptive VAD recorder with manual "send now" override.
+ * - Adapts automatically to room noise floor so quiet rooms stay sensitive and noisy rooms don't false-trigger.
+ * - Tolerates natural pauses (~1.45s) so speakers are not cut off mid-sentence.
+ * - Uses forgiving discard rules so real speech is never silently dropped.
+ * - Fully releases the hardware mic stream while the Grinch speaks so iOS/Android/Bluetooth stay at full Media volume.
  */
 export function useRecorder({ onUtterance }) {
   const onUtteranceRef = useRef(onUtterance);
@@ -37,7 +55,7 @@ export function useRecorder({ onUtterance }) {
   const streamRef = useRef(null);
   const vadCtxRef = useRef(null);
   const analyserRef = useRef(null);
-  const rafRef = useRef(null);
+  const vadTimerRef = useRef(null);
 
   const mediaRecorderRef = useRef(null);
   const chunksRef = useRef([]);
@@ -50,14 +68,17 @@ export function useRecorder({ onUtterance }) {
   const captureStartRef = useRef(0);
   const lastVoiceTimeRef = useRef(0);
   const voicedMsRef = useRef(0);
-  const lastFrameTimeRef = useRef(0);
+  const peakRmsRef = useRef(0);
+  const noiseFloorRef = useRef(INITIAL_NOISE_FLOOR);
+  const lastTickTimeRef = useRef(0);
   const discardNextStopRef = useRef(false);
+  const manualSendRef = useRef(false);
 
   const [micEnabled, setMicEnabled] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
 
-  const stopActiveCapture = useCallback((discard = false) => {
+  const stopActiveCapture = useCallback((discard = false, isManual = false) => {
     const recorder = mediaRecorderRef.current;
     if (!recorder || recorder.state === 'inactive') {
       isCapturingRef.current = false;
@@ -65,8 +86,16 @@ export function useRecorder({ onUtterance }) {
       return;
     }
     discardNextStopRef.current = discard;
+    manualSendRef.current = isManual;
     isCapturingRef.current = false;
     setIsRecording(false);
+    try {
+      if (typeof recorder.requestData === 'function' && recorder.state === 'recording') {
+        recorder.requestData();
+      }
+    } catch {
+      // Ignore browsers that throw on requestData right before stop
+    }
     try {
       recorder.stop();
     } catch {
@@ -74,7 +103,7 @@ export function useRecorder({ onUtterance }) {
     }
   }, []);
 
-  const beginCapture = useCallback(() => {
+  const beginCapture = useCallback((initialRms = 0) => {
     const stream = streamRef.current;
     if (!stream || isCapturingRef.current || isPausedRef.current || !isEnabledRef.current) {
       return;
@@ -86,9 +115,12 @@ export function useRecorder({ onUtterance }) {
     mimeTypeRef.current = recorder.mimeType || mimeType || 'audio/mp4';
     chunksRef.current = [];
     discardNextStopRef.current = false;
-    captureStartRef.current = Date.now();
-    lastVoiceTimeRef.current = Date.now();
-    voicedMsRef.current = 0;
+    manualSendRef.current = false;
+    const now = Date.now();
+    captureStartRef.current = now;
+    lastVoiceTimeRef.current = now;
+    voicedMsRef.current = VAD_TICK_MS; // Count the trigger frame itself
+    peakRmsRef.current = initialRms;
 
     recorder.ondataavailable = (event) => {
       if (event.data && event.data.size > 0) {
@@ -105,13 +137,47 @@ export function useRecorder({ onUtterance }) {
       setIsRecording(false);
 
       const durationMs = Date.now() - captureStartRef.current;
-      const shouldDiscard =
-        discardNextStopRef.current ||
-        durationMs < MIN_SPEECH_MS ||
-        voicedMsRef.current < 180 ||
-        blob.size < 450;
+      const voicedMs = Math.round(voicedMsRef.current);
+      const peakRms = Number(peakRmsRef.current.toFixed(3));
+      const wasManual = manualSendRef.current;
+      manualSendRef.current = false;
 
-      if (!shouldDiscard && onUtteranceRef.current) {
+      let discardReason = '';
+      if (discardNextStopRef.current) {
+        discardReason = 'paused/muted';
+      } else if (blob.size < (wasManual ? 1 : MIN_BLOB_BYTES)) {
+        discardReason = `blob-small(${blob.size}B)`;
+      } else if (!wasManual && durationMs < MIN_CAPTURE_MS) {
+        discardReason = `too-short(${durationMs}ms)`;
+      } else if (!wasManual && voicedMs < MIN_VOICED_MS) {
+        discardReason = `low-voiced(${voicedMs}ms)`;
+      }
+
+      if (discardReason) {
+        if (!discardNextStopRef.current) {
+          console.warn('[Grinch Mic] Audio descartado:', discardReason, {
+            durationMs,
+            voicedMs,
+            blobSize: blob.size,
+            peakRms,
+            noiseFloor: Number(noiseFloorRef.current.toFixed(3)),
+          });
+          lastRecorderDiag = {
+            ...lastRecorderDiag,
+            lastDiscard: `${discardReason} · ${durationMs}ms · peak ${peakRms}`,
+            noiseFloor: Number(noiseFloorRef.current.toFixed(3)),
+          };
+        }
+        return;
+      }
+
+      lastRecorderDiag = {
+        ...lastRecorderDiag,
+        lastSent: `${(durationMs / 1000).toFixed(1)}s · voz ${(voicedMs / 1000).toFixed(1)}s · ${Math.round(blob.size / 1024)}KB`,
+        noiseFloor: Number(noiseFloorRef.current.toFixed(3)),
+      };
+
+      if (onUtteranceRef.current) {
         onUtteranceRef.current({ blob, mimeType: mime });
       }
     };
@@ -119,28 +185,41 @@ export function useRecorder({ onUtterance }) {
     mediaRecorderRef.current = recorder;
     isCapturingRef.current = true;
     setIsRecording(true);
-    recorder.start(100);
+    // Slightly larger timeslice (250ms) is more reliable on Safari MP4 and Android WebM
+    recorder.start(250);
   }, []);
 
   const runVadLoop = useCallback(() => {
     const analyser = analyserRef.current;
     if (!analyser || !isEnabledRef.current) return;
 
+    if (vadTimerRef.current) {
+      clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
+
     const dataArray = new Uint8Array(analyser.frequencyBinCount);
-    lastFrameTimeRef.current = performance.now();
+    lastTickTimeRef.current = performance.now();
 
-    const tick = (now) => {
-      if (!isEnabledRef.current || !analyserRef.current) return;
-      const dt = Math.min(100, Math.max(0, now - lastFrameTimeRef.current));
-      lastFrameTimeRef.current = now;
-
-      if (isPausedRef.current) {
-        setMicLevel(0);
-        rafRef.current = requestAnimationFrame(tick);
+    vadTimerRef.current = setInterval(() => {
+      if (!isEnabledRef.current || !analyserRef.current) {
+        if (vadTimerRef.current) {
+          clearInterval(vadTimerRef.current);
+          vadTimerRef.current = null;
+        }
         return;
       }
 
-      analyser.getByteTimeDomainData(dataArray);
+      const now = performance.now();
+      const dt = Math.min(250, Math.max(0, now - lastTickTimeRef.current));
+      lastTickTimeRef.current = now;
+
+      if (isPausedRef.current) {
+        setMicLevel(0);
+        return;
+      }
+
+      analyserRef.current.getByteTimeDomainData(dataArray);
       let sum = 0;
       for (let i = 0; i < dataArray.length; i++) {
         const norm = (dataArray[i] - 128) / 128;
@@ -149,14 +228,31 @@ export function useRecorder({ onUtterance }) {
       const rms = Math.sqrt(sum / dataArray.length);
       setMicLevel(Math.min(1, rms * 5));
 
+      const startThreshold = Math.max(
+        MIN_START_THRESHOLD,
+        noiseFloorRef.current * START_NOISE_MULTIPLIER
+      );
+      const continueThreshold = Math.max(
+        MIN_CONTINUE_THRESHOLD,
+        noiseFloorRef.current * CONTINUE_NOISE_MULTIPLIER
+      );
+
       const wallNow = Date.now();
 
       if (!isCapturingRef.current) {
-        if (rms >= SPEECH_START_THRESHOLD) {
-          beginCapture();
+        if (rms >= startThreshold) {
+          beginCapture(rms);
+        } else {
+          // Adapt slowly to ambient noise when idle (clamped so loud spikes don't raise it)
+          const clamped = Math.min(0.032, Math.max(0.005, rms));
+          noiseFloorRef.current = noiseFloorRef.current * 0.96 + clamped * 0.04;
+          lastRecorderDiag.noiseFloor = Number(noiseFloorRef.current.toFixed(3));
         }
       } else {
-        if (rms >= SPEECH_CONTINUE_THRESHOLD) {
+        if (rms > peakRmsRef.current) {
+          peakRmsRef.current = rms;
+        }
+        if (rms >= continueThreshold) {
           lastVoiceTimeRef.current = wallNow;
           voicedMsRef.current += dt;
         }
@@ -164,14 +260,10 @@ export function useRecorder({ onUtterance }) {
         const totalDuration = wallNow - captureStartRef.current;
 
         if (silenceDuration >= SILENCE_TO_SEND_MS || totalDuration >= MAX_UTTERANCE_MS) {
-          stopActiveCapture(false);
+          stopActiveCapture(false, false);
         }
       }
-
-      rafRef.current = requestAnimationFrame(tick);
-    };
-
-    rafRef.current = requestAnimationFrame(tick);
+    }, VAD_TICK_MS);
   }, [beginCapture, stopActiveCapture]);
 
   /**
@@ -180,12 +272,12 @@ export function useRecorder({ onUtterance }) {
    */
   const releaseHardwareMic = useCallback(() => {
     setMicLevel(0);
-    if (rafRef.current) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
+    if (vadTimerRef.current) {
+      clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
     }
 
-    stopActiveCapture(true);
+    stopActiveCapture(true, false);
 
     if (vadCtxRef.current) {
       try {
@@ -226,6 +318,7 @@ export function useRecorder({ onUtterance }) {
       }
 
       streamRef.current = stream;
+      noiseFloorRef.current = INITIAL_NOISE_FLOOR;
 
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const vadCtx = new AudioCtx();
@@ -288,9 +381,7 @@ export function useRecorder({ onUtterance }) {
 
   const forceSendNow = useCallback(() => {
     if (isCapturingRef.current) {
-      // Ensure voicedMs passes threshold if user manually taps "Enviar ya"
-      voicedMsRef.current = Math.max(voicedMsRef.current, 250);
-      stopActiveCapture(false);
+      stopActiveCapture(false, true);
     }
   }, [stopActiveCapture]);
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import { getLastDiagnostics } from '../services/geminiService';
+import { getLastRecorderDiagnostics } from '../hooks/useRecorder';
 
 export function EmergencyPanel({
   unlockedCount,
@@ -10,6 +11,7 @@ export function EmergencyPanel({
   onClose,
 }) {
   const diag = getLastDiagnostics();
+  const micDiag = getLastRecorderDiagnostics();
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="emergency-title">
@@ -33,6 +35,10 @@ export function EmergencyPanel({
           {diag.ttsFirstMs ? `1º audio ${(diag.ttsFirstMs / 1000).toFixed(1)}s · ` : ''}
           total {(diag.ttsMs / 1000).toFixed(1)}s, {diag.ttsAttempts}x)
           {diag.ttsLog ? <><br />Fallos voz: {diag.ttsLog}</> : null}
+          <br />
+          Micro: ruido base <strong>{micDiag.noiseFloor}</strong>
+          {micDiag.lastSent ? <> · último envío: {micDiag.lastSent}</> : null}
+          {micDiag.lastDiscard ? <><br />Último descarte: {micDiag.lastDiscard}</> : null}
         </p>
 
         <div className="emergency-actions">
