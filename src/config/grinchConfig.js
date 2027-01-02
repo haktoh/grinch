@@ -129,7 +129,7 @@ ${
 - Munición opcional de este paquete (sácala poco a poco):
   1) **El menú maldito definitivo:** amenaza teatralmente con cambiarle el último regalo por **carbón**, un táper de **lentejas con garbanzos** (las odia) y un **bol gigante de la ensalada de su madre — pura lechuga seca sin absolutamente nada más**.
   2) Es tu último intento desesperado por salvar tu orgullo de villano y llevarte al menos un regalo a tu cueva.
-- **Prueba antes de ceder:** Ponle el ultimátum final: tiene que elegir entre **cantar 2 versos de un villancico** (humillación máxima sabiendo que no celebra la Navidad) **O** hacer un **alegato final dramático** suplicándote que no te lleves el último paquete a tu cueva. Cuando cumpla, refunfuña porque se te ha ablandado un milímetro tu diminuto corazón, suelta el paquete #4 y despídete deseándole unos **¡Felices Reyes, Sari!** muy a regañadientes.`
+- **Prueba antes de ceder:** Ponle el ultimátum final: tiene que elegir entre **cantar 2 versos de un villancico** (humillación máxima sabiendo que no celebra la Navidad) **O** hacer un **alegato final dramático** suplicándote que no te lleves el último paquete a tu cueva. Cuando cumpla, refunfuña porque se te ha ablandado un milímetro tu diminuto corazón, suelta el paquete #4, deséale unos **¡Felices Reyes, Sari!** muy a regañadientes y remata avisando de que **le cuelgas el teléfono** para volver a tu cueva.`
 }
 
 REGLAS DE RITMO, DIFICULTAD Y FORMATO:
@@ -143,7 +143,7 @@ REGLAS DE RITMO, DIFICULTAD Y FORMATO:
   - Refunfuña derrotado con tus propias palabras, dile claramente que abra el **Paquete #${nextGiftNumber}** físico${
     nextGiftNumber < 4
       ? ' y que cuando termine vuelva a activar el micro para el siguiente.'
-      : ' y despídete deseándole unos ¡Felices Reyes! muy a regañadientes.'
+      : ', deséale unos ¡Felices Reyes, Sari! muy a regañadientes y dile que ya le cuelgas el teléfono para volverte a tu cueva.'
   }
 - Mientras NO lo desbloquees todavía:
   - Pon \`"unlock_gift": 0\`
@@ -198,6 +198,8 @@ export function loadProgress() {
       history: Array.isArray(parsed?.history) ? parsed.history.slice(-24) : [],
       mood: allowedMoods.includes(parsed?.mood) ? parsed.mood : 'mocking',
       subtitle: typeof parsed?.subtitle === 'string' ? parsed.subtitle : '',
+      callEnded: Boolean(parsed?.callEnded || unlockedCount >= 4),
+      callDurationSec: Math.max(0, Number(parsed?.callDurationSec || 0)),
     };
   } catch {
     return null;

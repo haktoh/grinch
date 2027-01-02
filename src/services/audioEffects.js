@@ -180,6 +180,58 @@ export function playPhonePickupClick(audioCtx) {
 }
 
 /**
+ * Dramatic telephone hang-up click followed by 3 Spanish/European disconnect tones (425 Hz).
+ */
+export function playPhoneHangUpTone(audioCtx) {
+  if (!audioCtx) return;
+  try {
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    const now = audioCtx.currentTime;
+
+    // 1) Crisp mechanical hang-up click
+    const clickOsc = audioCtx.createOscillator();
+    const clickGain = audioCtx.createGain();
+    clickOsc.type = 'triangle';
+    clickOsc.frequency.setValueAtTime(380, now);
+    clickOsc.frequency.exponentialRampToValueAtTime(115, now + 0.045);
+    clickGain.gain.setValueAtTime(0.001, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.18, now + 0.008);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    clickOsc.connect(clickGain);
+    clickGain.connect(audioCtx.destination);
+    clickOsc.start(now);
+    clickOsc.stop(now + 0.065);
+
+    // 2) Three classic 425 Hz disconnect beeps ("tuu... tuu... tuu...")
+    const beepStarts = [0.22, 0.72, 1.22];
+    const beepDuration = 0.27;
+    beepStarts.forEach((offset, idx) => {
+      const start = now + offset;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const peak = idx === 2 ? 0.1 : 0.13;
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(425, start);
+
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(peak, start + 0.018);
+      gain.gain.setValueAtTime(peak, start + beepDuration - 0.025);
+      gain.gain.linearRampToValueAtTime(0.0001, start + beepDuration);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(start);
+      osc.stop(start + beepDuration + 0.02);
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+/**
  * Classic telephone switchboard / answering-machine 3-note prompt before voicemail speech.
  */
 export function playVoicemailTone(audioCtx) {

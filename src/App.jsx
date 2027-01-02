@@ -11,6 +11,7 @@ import {
 import { askGrinch, synthesizeWithGemini } from './services/geminiService';
 import {
   playMicTick,
+  playPhoneHangUpTone,
   playPhonePickupClick,
   playUnlockFanfare,
   playVoicemailTone,
@@ -29,6 +30,13 @@ import { ConfigModal } from './components/ConfigModal';
 import { EmergencyPanel } from './components/EmergencyPanel';
 
 const RING_DURATION_MS = 2650;
+
+function formatCallDuration(totalSeconds) {
+  const safe = Math.max(0, Math.floor(totalSeconds || 0));
+  const mins = String(Math.floor(safe / 60)).padStart(2, '0');
+  const secs = String(safe % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
+}
 
 export default function App() {
   const [settings, setSettings] = useState(() => loadSettings());
@@ -62,6 +70,12 @@ export default function App() {
   const [isThinking, setIsThinking] = useState(false);
 
   const [unlockedCount, setUnlockedCount] = useState(() => savedProgress?.unlockedCount || 0);
+  const [callEnded, setCallEnded] = useState(
+    () => Boolean(savedProgress?.callEnded || (savedProgress?.unlockedCount || 0) >= 4)
+  );
+  const [callDurationSec, setCallDurationSec] = useState(
+    () => savedProgress?.callDurationSec || 0
+  );
   const [justUnlocked, setJustUnlocked] = useState(0);
   const [confettiKey, setConfettiKey] = useState(0);
   const [unlockedHintGift, setUnlockedHintGift] = useState(0);
@@ -228,6 +242,23 @@ export default function App() {
     [audioCtxRef]
   );
 
+  const triggerFinaleHangUp = useCallback(
+    async (expectedGen) => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      if (turnGenRef.current !== expectedGen) return;
+      playPhoneHangUpTone(audioCtxRef.current);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate([70, 90, 140]);
+        } catch {
+          // Ignore vibration restrictions
+        }
+      }
+      setCallEnded(true);
+    },
+    [audioCtxRef]
+  );
+
   const scheduleResumeMic = useCallback(() => {
     if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
     // Short tail delay so speaker reverb does not re-trigger VAD
@@ -294,6 +325,11 @@ export default function App() {
 
         // Stream the real Grinch reply immediately
         await speak(response.reply, currentSettings);
+
+        // Finale: right after the Grinch finishes his gift #4 farewell, he slams the phone down!
+        if (unlockedNow && nextGiftNumber === 4 && turnGenRef.current === myGen) {
+          await triggerFinaleHangUp(myGen);
+        }
       } catch (err) {
         if (turnGenRef.current !== myGen) return;
         console.error(err);
@@ -308,7 +344,7 @@ export default function App() {
         }
       }
     },
-    [audioCtxRef, showUnlockBanner, speak, scheduleResumeMic]
+    [audioCtxRef, showUnlockBanner, speak, scheduleResumeMic, triggerFinaleHangUp]
   );
 
   const {
@@ -330,6 +366,15 @@ export default function App() {
     forceSendNow,
   };
 
+  // Live call duration timer while connected to the Grinch
+  useEffect(() => {
+    if (!started || callEnded) return;
+    const timer = setInterval(() => {
+      setCallDurationSec((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [started, callEnded]);
+
   // Persist progress so accidental iPad/Android refresh or lock never loses unlocked gifts
   useEffect(() => {
     if (!started) return;
@@ -339,8 +384,10 @@ export default function App() {
       history: history.slice(-24),
       mood,
       subtitle,
+      callEnded,
+      callDurationSec,
     });
-  }, [started, unlockedCount, attemptsOnCurrent, history, mood, subtitle]);
+  }, [started, unlockedCount, attemptsOnCurrent, history, mood, subtitle, callEnded, callDurationSec]);
 
   // Keep iPad / Android screen awake while playing
   useEffect(() => {
@@ -444,6 +491,8 @@ export default function App() {
       }
 
       setMood('mocking');
+      setCallEnded(false);
+      setCallDurationSec(0);
       setSubtitle(INITIAL_GREETING);
       setHistory([{ role: 'model', text: INITIAL_GREETING }]);
 
@@ -634,7 +683,8 @@ export default function App() {
 
   const handleForceUnlock = useCallback(async () => {
     if (unlockedCount >= 4) return;
-    turnGenRef.current += 1;
+    const myGen = turnGenRef.current + 1;
+    turnGenRef.current = myGen;
     stopSpeaking();
     disableMic();
     isBusyRef.current = false;
@@ -650,12 +700,16 @@ export default function App() {
     const line =
       next < 4
         ? `Bah, qué pesada... vale, me rindo. Abre el paquete número ${next} de una vez y cuando termines vuelve a activar el micro para pelear por el siguiente.`
-        : '¡Argh, insoportable! Toma el paquete número cuatro. Me has ganado la partida... ¡Felices Reyes, Sari! No te acostumbres.';
+        : '¡Argh, insoportable! Toma el paquete número cuatro. Me has ganado la partida... ¡Felices Reyes, Sari! Y ahora te cuelgo, que ya me vuelvo a mi cueva.';
 
     setSubtitle(line);
     setHistory((prev) => [...prev, { role: 'model', text: line }]);
     await speakSafely(line, settings);
-  }, [unlockedCount, stopSpeaking, disableMic, showUnlockBanner, speakSafely, settings]);
+
+    if (next === 4 && turnGenRef.current === myGen) {
+      await triggerFinaleHangUp(myGen);
+    }
+  }, [unlockedCount, stopSpeaking, disableMic, showUnlockBanner, speakSafely, settings, triggerFinaleHangUp]);
 
   const handleBackToPhone = () => {
     turnGenRef.current += 1;
@@ -680,6 +734,8 @@ export default function App() {
     setIsThinking(false);
     setMood('mocking');
     setUnlockedCount(0);
+    setCallEnded(false);
+    setCallDurationSec(0);
     setJustUnlocked(0);
     setUnlockedHintGift(0);
     setAttemptsOnCurrent(0);
@@ -784,6 +840,8 @@ export default function App() {
               isSpeaking={isSpeaking}
               isRecording={isRecording}
               isThinking={isWaitingForReply}
+              callDurationLabel={formatCallDuration(callDurationSec)}
+              callEnded={callEnded}
             />
 
             <div className="subtitle-box" aria-live="polite">
@@ -807,6 +865,16 @@ export default function App() {
                 <div className="done-card">
                   <h2>¡Felices Reyes, Sari!</h2>
                   <p>Los 4 paquetes son tuyos. Disfrútalos (y no hagas saltar los plomos).</p>
+                  {subtitle && (
+                    <button
+                      type="button"
+                      className="replay-btn done-replay-btn"
+                      disabled={isSpeaking}
+                      onClick={handleReplayLast}
+                    >
+                      {isSpeaking ? 'Reproduciendo despedida...' : 'Escuchar despedida'}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>
