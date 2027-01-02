@@ -90,13 +90,6 @@ export function useRecorder({ onUtterance }) {
     isCapturingRef.current = false;
     setIsRecording(false);
     try {
-      if (typeof recorder.requestData === 'function' && recorder.state === 'recording') {
-        recorder.requestData();
-      }
-    } catch {
-      // Ignore browsers that throw on requestData right before stop
-    }
-    try {
       recorder.stop();
     } catch {
       mediaRecorderRef.current = null;
@@ -171,9 +164,10 @@ export function useRecorder({ onUtterance }) {
         return;
       }
 
+      const shortMime = mime.split(';')[0].replace('audio/', '');
       lastRecorderDiag = {
         ...lastRecorderDiag,
-        lastSent: `${(durationMs / 1000).toFixed(1)}s · voz ${(voicedMs / 1000).toFixed(1)}s · ${Math.round(blob.size / 1024)}KB`,
+        lastSent: `${(durationMs / 1000).toFixed(1)}s · voz ${(voicedMs / 1000).toFixed(1)}s · ${Math.round(blob.size / 1024)}KB (${shortMime})`,
         noiseFloor: Number(noiseFloorRef.current.toFixed(3)),
       };
 

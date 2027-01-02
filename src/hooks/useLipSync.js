@@ -47,7 +47,10 @@ export function useLipSync() {
     }
     if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
       try {
-        await audioCtxRef.current.resume();
+        await Promise.race([
+          audioCtxRef.current.resume(),
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
       } catch {
         // Will retry on next user gesture
       }

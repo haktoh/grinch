@@ -40,28 +40,72 @@ function buildModelQueue(preferredModel, defaults, cachedModel) {
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
+const CHAT_TIMEOUT_MS = 18000;
+const TTS_TIMEOUT_MS = 15000;
+const TTS_STREAM_FIRST_CHUNK_TIMEOUT_MS = 10000;
+
+async function fetchWithTimeout(url, options, timeoutMs, externalSignal) {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (timedOut) {
+      const timeoutErr = new Error(`Timeout (${Math.round(timeoutMs / 1000)}s)`);
+      timeoutErr.name = 'TimeoutError';
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
 /**
  * Calls Gemini either directly (when a manual browser apiKey is provided)
  * or via the secure Vercel serverless proxy (/api/gemini) where GEMINI_API_KEY
  * stays 100% private on the server.
  */
-async function callGeminiGenerateContent(model, payload, apiKey) {
+async function callGeminiGenerateContent(model, payload, apiKey, timeoutMs = CHAT_TIMEOUT_MS) {
   if (apiKey) {
-    return fetch(
+    return fetchWithTimeout(
       `${GEMINI_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-      }
+      },
+      timeoutMs
     );
   }
 
-  return fetch('/api/gemini', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, payload }),
-  });
+  return fetchWithTimeout(
+    '/api/gemini',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, payload }),
+    },
+    timeoutMs
+  );
 }
 
 export function blobToBase64(blob) {
@@ -301,10 +345,14 @@ export async function askGrinch({
       return parseGrinchJson(rawText, nextGiftNumber);
     } catch (err) {
       console.warn(`Error con modelo de chat ${candidateModel}, probando respaldo...`, err);
+      chatErrors.push(`${candidateModel}:${err?.name === 'TimeoutError' ? 'timeout' : 'err'}`);
+      lastDiagnostics.chatLog = chatErrors.join(', ');
       lastError = err;
     }
   }
 
+  lastDiagnostics.chatAttempts = attempts;
+  lastDiagnostics.chatLog = chatErrors.join(', ');
   throw lastError || new Error('Todos los modelos de chat fallaron.');
 }
 
@@ -407,23 +455,28 @@ function buildTtsPayload(ttsModel, prompt, voiceName, mode) {
 
 async function callGeminiStreamGenerateContent(model, payload, apiKey, signal) {
   if (apiKey) {
-    return fetch(
+    return fetchWithTimeout(
       `${GEMINI_BASE_URL}/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-        signal,
-      }
+      },
+      TTS_STREAM_FIRST_CHUNK_TIMEOUT_MS,
+      signal
     );
   }
 
-  return fetch('/api/gemini-stream', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, payload }),
-    signal,
-  });
+  return fetchWithTimeout(
+    '/api/gemini-stream',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, payload }),
+    },
+    TTS_STREAM_FIRST_CHUNK_TIMEOUT_MS,
+    signal
+  );
 }
 
 /**
@@ -599,7 +652,7 @@ export async function synthesizeWithGemini({ apiKey, text, voiceName = 'Algenib'
       const body = buildTtsPayload(ttsModel, prompt, voiceName, mode);
 
       try {
-        const res = await callGeminiGenerateContent(ttsModel, body, apiKey);
+        const res = await callGeminiGenerateContent(ttsModel, body, apiKey, TTS_TIMEOUT_MS);
 
         if (!res.ok) {
           const errText = await res.text().catch(() => '');
