@@ -6,18 +6,29 @@ import {
   loadSettings,
   saveProgress,
   saveSettings,
+  VOICEMAIL_OUTSIDE_SERRA_TEXT,
 } from './config/grinchConfig';
 import { askGrinch, synthesizeWithGemini } from './services/geminiService';
-import { playMicTick, playUnlockFanfare } from './services/audioEffects';
+import {
+  playMicTick,
+  playPhonePickupClick,
+  playUnlockFanfare,
+  playVoicemailTone,
+  speakVoicemailAnnouncement,
+  startPhoneRingback,
+} from './services/audioEffects';
+import { requestSerraLocation } from './services/locationService';
 import { useLipSync } from './hooks/useLipSync';
 import { useRecorder } from './hooks/useRecorder';
 import { SnowCanvas } from './components/SnowCanvas';
 import { ConfettiBurst } from './components/ConfettiBurst';
+import { DispatcherPhoneScreen } from './components/DispatcherPhoneScreen';
 import { GrinchStage } from './components/GrinchStage';
-import { GrinchCartoon } from './components/GrinchCartoon';
 import { GiftLocks } from './components/GiftLocks';
 import { ConfigModal } from './components/ConfigModal';
 import { EmergencyPanel } from './components/EmergencyPanel';
+
+const RING_DURATION_MS = 2650;
 
 export default function App() {
   const [settings, setSettings] = useState(() => loadSettings());
@@ -26,6 +37,25 @@ export default function App() {
   const [showConfig, setShowConfig] = useState(false);
   const [showEmergency, setShowEmergency] = useState(false);
 
+  // Dispatcher phone & geofencing state
+  const [callPhase, setCallPhase] = useState('idle'); // 'idle' | 'ringing' | 'voicemail'
+  const [geoOverride, setGeoOverride] = useState('real'); // 'real' | 'serra' | 'moncada'
+  const [locationNotice, setLocationNotice] = useState('');
+  const [isVoicemailSpeaking, setIsVoicemailSpeaking] = useState(false);
+  const [micPermission, setMicPermission] = useState('idle'); // 'idle' | 'checking' | 'granted' | 'denied'
+  const [locationState, setLocationState] = useState({
+    status: 'checking', // 'checking' | 'granted' | 'denied' | 'error'
+    inSerra: false,
+    distanceKm: null,
+    accuracyMeters: null,
+    lat: null,
+    lng: null,
+    checkedAt: 0,
+    errorCode: null,
+    errorMessage: '',
+  });
+
+  // Main Grinch game state
   const [mood, setMood] = useState(() => savedProgress?.mood || 'mocking');
   const [subtitle, setSubtitle] = useState(() => savedProgress?.subtitle || '');
   const [errorMsg, setErrorMsg] = useState('');
@@ -45,8 +75,12 @@ export default function App() {
   const resumeTimerRef = useRef(null);
   const isBusyRef = useRef(false);
   const turnGenRef = useRef(0);
+  const callSessionRef = useRef(0);
+  const stopRingbackRef = useRef(null);
+  const cancelVoicemailRef = useRef(null);
+  const initPermsRanRef = useRef(false);
 
-  // Keep fresh refs for async VAD callback
+  // Keep fresh refs for async callbacks
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const historyRef = useRef(history);
@@ -55,6 +89,10 @@ export default function App() {
   unlockedCountRef.current = unlockedCount;
   const attemptsRef = useRef(attemptsOnCurrent);
   attemptsRef.current = attemptsOnCurrent;
+  const locationStateRef = useRef(locationState);
+  locationStateRef.current = locationState;
+  const geoOverrideRef = useRef(geoOverride);
+  geoOverrideRef.current = geoOverride;
 
   const {
     audioCtxRef,
@@ -70,19 +108,78 @@ export default function App() {
   const recorderRef = useRef(null);
   const preloadedIntroRef = useRef({ key: '', audio: null });
 
-  // Pre-load INITIAL_GREETING while on the welcome screen so tapping "Empezar" is instant (0s)
-  // if the user pauses on the title screen; if tapped immediately, we stream instead of blocking!
+  const stopCallAudio = useCallback(() => {
+    if (stopRingbackRef.current) {
+      stopRingbackRef.current();
+      stopRingbackRef.current = null;
+    }
+    if (cancelVoicemailRef.current) {
+      cancelVoicemailRef.current();
+      cancelVoicemailRef.current = null;
+    }
+    setIsVoicemailSpeaking(false);
+  }, []);
+
+  /**
+   * Requests microphone permission and immediately releases hardware tracks
+   * so speakers stay at full Media volume until Sari actually speaks.
+   */
+  const requestMicPermission = useCallback(async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setMicPermission('denied');
+      return false;
+    }
+    setMicPermission('checking');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+      setMicPermission('granted');
+      return true;
+    } catch {
+      setMicPermission('denied');
+      return false;
+    }
+  }, []);
+
+  const refreshLocation = useCallback(async ({ forceFresh = false } = {}) => {
+    setLocationState((prev) => ({ ...prev, status: 'checking' }));
+    const next = await requestSerraLocation({ forceFresh });
+    setLocationState(next);
+    if (next.status === 'granted') {
+      setLocationNotice('');
+    }
+    return next;
+  }, []);
+
+  // Request location + microphone permissions immediately on page entry (sequentially
+  // so mobile Safari/Android don't drop the second native dialog)
   useEffect(() => {
-    if (started || unlockedCount > 0 || history.length > 1 || (settings.ttsProvider || 'gemini') !== 'gemini') return;
-    const cacheKey = `${settings.geminiTtsModel || 'gemini-3.8-flash-tts'}|${settings.geminiTtsVoice || 'Algenib'}|${settings.geminiApiKey || 'proxy'}`;
+    if (initPermsRanRef.current) return;
+    initPermsRanRef.current = true;
+
+    let cancelled = false;
+    (async () => {
+      await refreshLocation({ forceFresh: false });
+      if (cancelled) return;
+      await requestMicPermission();
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshLocation, requestMicPermission]);
+
+  const preloadInitialGreeting = useCallback((activeSettings) => {
+    if ((activeSettings.ttsProvider || 'gemini') !== 'gemini') return;
+    const cacheKey = `${activeSettings.geminiTtsModel || 'gemini-3.8-flash-tts'}|${activeSettings.geminiTtsVoice || 'Algenib'}|${activeSettings.geminiApiKey || 'proxy'}`;
     if (preloadedIntroRef.current.key === cacheKey) return;
 
     preloadedIntroRef.current = { key: cacheKey, audio: null };
     synthesizeWithGemini({
-      apiKey: settings.geminiApiKey,
+      apiKey: activeSettings.geminiApiKey,
       text: INITIAL_GREETING,
-      voiceName: settings.geminiTtsVoice || 'Algenib',
-      ttsModel: settings.geminiTtsModel || 'gemini-3.8-flash-tts',
+      voiceName: activeSettings.geminiTtsVoice || 'Algenib',
+      ttsModel: activeSettings.geminiTtsModel || 'gemini-3.8-flash-tts',
     })
       .then((audio) => {
         if (preloadedIntroRef.current.key === cacheKey && audio) {
@@ -90,7 +187,25 @@ export default function App() {
         }
       })
       .catch(() => {});
-  }, [started, settings.ttsProvider, settings.geminiTtsModel, settings.geminiTtsVoice, settings.geminiApiKey]);
+  }, []);
+
+  // Only preload Grinch greeting while on the phone screen if confirmed in Serra (or simulating Serra)
+  // so opening from Moncada makes zero AI calls and never risks leaking anything.
+  useEffect(() => {
+    if (started || unlockedCount > 0 || history.length > 1) return;
+    const isSimulatedSerra = geoOverride === 'serra';
+    const isSimulatedMoncada = geoOverride === 'moncada';
+    if (isSimulatedMoncada || (!isSimulatedSerra && !locationState.inSerra)) return;
+    preloadInitialGreeting(settings);
+  }, [
+    started,
+    unlockedCount,
+    history.length,
+    locationState.inSerra,
+    geoOverride,
+    settings,
+    preloadInitialGreeting,
+  ]);
 
   const showUnlockBanner = useCallback(
     (giftNum) => {
@@ -265,10 +380,11 @@ export default function App() {
     return () => {
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+      stopCallAudio();
       stopSpeaking();
       disableMic();
     };
-  }, [stopSpeaking, disableMic]);
+  }, [stopCallAudio, stopSpeaking, disableMic]);
 
   const handleSaveSettings = (next) => {
     setSettings(next);
@@ -292,39 +408,219 @@ export default function App() {
 
   const hasSavedProgress = unlockedCount > 0 || history.length > 1;
 
-  const handleWakeUp = async () => {
-    await ensureAudioContext();
-    setStarted(true);
-
-    // If resuming after a refresh/reload, restore state cleanly without replaying intro
-    if (hasSavedProgress) {
-      if (!subtitle) {
-        setSubtitle(
-          unlockedCount >= 4
-            ? '¡Felices Reyes, Sari! Los 4 paquetes ya son tuyos.'
-            : `Seguimos donde lo dejamos, Sari. Activa el micro para pelear por el paquete número ${unlockedCount + 1}.`
-        );
+  const autoActivateMicAfterGreeting = useCallback(
+    async (expectedGen) => {
+      await new Promise((resolve) => setTimeout(resolve, 320));
+      if (turnGenRef.current !== expectedGen || unlockedCountRef.current >= 4) return;
+      try {
+        const ok = await recorderRef.current?.enableMic();
+        if (ok) {
+          setMicPermission('granted');
+          playMicTick(audioCtxRef.current, true);
+        }
+      } catch {
+        setErrorMsg('Pulsa «Activar micro» para hablar con el Grinch.');
       }
+    },
+    [audioCtxRef]
+  );
+
+  const launchGrinchGame = useCallback(
+    async ({ resumeIfSaved = false } = {}) => {
+      const myGen = turnGenRef.current;
+      setCallPhase('idle');
+      setStarted(true);
+      setErrorMsg('');
+
+      if (resumeIfSaved && (unlockedCountRef.current > 0 || historyRef.current.length > 1)) {
+        if (!subtitle) {
+          setSubtitle(
+            unlockedCountRef.current >= 4
+              ? '¡Felices Reyes, Sari! Los 4 paquetes ya son tuyos.'
+              : `Seguimos donde lo dejamos, Sari. Activa el micro para pelear por el paquete número ${unlockedCountRef.current + 1}.`
+          );
+        }
+        return;
+      }
+
+      setMood('mocking');
+      setSubtitle(INITIAL_GREETING);
+      setHistory([{ role: 'model', text: INITIAL_GREETING }]);
+
+      const activeSettings = settingsRef.current;
+      if ((activeSettings.ttsProvider || 'gemini') === 'gemini' && preloadedIntroRef.current.audio) {
+        pauseListening();
+        try {
+          await playCachedAudio(preloadedIntroRef.current.audio);
+        } catch {
+          await speak(INITIAL_GREETING, activeSettings);
+        }
+      } else {
+        pauseListening();
+        await speak(INITIAL_GREETING, activeSettings);
+      }
+
+      // Auto-enable microphone right after the Grinch finishes picking up & greeting
+      await autoActivateMicAfterGreeting(myGen);
+    },
+    [subtitle, pauseListening, playCachedAudio, speak, autoActivateMicAfterGreeting]
+  );
+
+  const playVoicemail = useCallback(() => {
+    if (cancelVoicemailRef.current) {
+      cancelVoicemailRef.current();
+      cancelVoicemailRef.current = null;
+    }
+    setIsVoicemailSpeaking(true);
+    cancelVoicemailRef.current = speakVoicemailAnnouncement(VOICEMAIL_OUTSIDE_SERRA_TEXT, {
+      onStart: () => setIsVoicemailSpeaking(true),
+      onEnd: () => {
+        setIsVoicemailSpeaking(false);
+        cancelVoicemailRef.current = null;
+      },
+    });
+  }, []);
+
+  const handleHangUp = useCallback(() => {
+    callSessionRef.current += 1;
+    stopCallAudio();
+    setCallPhase('idle');
+  }, [stopCallAudio]);
+
+  const handleCallDispatcher = useCallback(async () => {
+    const myCallId = callSessionRef.current + 1;
+    callSessionRef.current = myCallId;
+    stopCallAudio();
+    setLocationNotice('');
+
+    // Prime Web Speech API synchronously inside the user tap gesture BEFORE any await
+    // so iOS Safari allows voicemail playback cleanly after the ringing tones finish.
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.getVoices();
+        const primer = new SpeechSynthesisUtterance('');
+        primer.volume = 0;
+        window.speechSynthesis.speak(primer);
+      } catch {
+        // Ignore
+      }
+    }
+
+    // Unlock Web Audio inside the tap gesture
+    const ctx = await ensureAudioContext();
+    if (callSessionRef.current !== myCallId) return;
+
+    const override = geoOverrideRef.current; // 'real' | 'serra' | 'moncada'
+
+    // Ensure we have location permission before ringing (when using real GPS)
+    const currentLoc = locationStateRef.current;
+    const isFreshGranted =
+      currentLoc.status === 'granted' && Date.now() - currentLoc.checkedAt < 25000;
+
+    let precheckedLoc = currentLoc;
+    if (override === 'real' && currentLoc.status !== 'granted') {
+      precheckedLoc = await refreshLocation({ forceFresh: true });
+      if (callSessionRef.current !== myCallId) return;
+      if (precheckedLoc.status !== 'granted') {
+        setLocationNotice(
+          precheckedLoc.errorMessage ||
+            'Activa el permiso de ubicación para comprobar si estás en Serra y conectar la llamada.'
+        );
+        return;
+      }
+    }
+
+    setCallPhase('ringing');
+    stopRingbackRef.current = startPhoneRingback(ctx);
+
+    // If simulating Serra, preload Grinch voice while ringing so pickup is instant
+    if (override === 'serra') {
+      preloadInitialGreeting(settingsRef.current);
+    }
+
+    // Re-check location on every call if stale (>25s), so moving from Moncada to Serra
+    // works seamlessly without needing to refresh the browser.
+    const locationPromise =
+      override === 'serra'
+        ? Promise.resolve({ ...precheckedLoc, status: 'granted', inSerra: true })
+        : override === 'moncada'
+        ? Promise.resolve({ ...precheckedLoc, status: 'granted', inSerra: false })
+        : isFreshGranted || precheckedLoc.checkedAt > currentLoc.checkedAt
+        ? Promise.resolve(precheckedLoc)
+        : refreshLocation({ forceFresh: true });
+
+    // As soon as location resolves to Serra during the ring, start preloading Grinch TTS
+    locationPromise.then((loc) => {
+      if (
+        callSessionRef.current === myCallId &&
+        geoOverrideRef.current !== 'moncada' &&
+        (loc.inSerra || geoOverrideRef.current === 'serra')
+      ) {
+        preloadInitialGreeting(settingsRef.current);
+      }
+    });
+
+    // Wait for both realistic ring duration (~2.65s) and location resolution
+    const [resolvedLoc] = await Promise.all([
+      locationPromise,
+      new Promise((resolve) => setTimeout(resolve, RING_DURATION_MS)),
+    ]);
+
+    // User hung up while ringing
+    if (callSessionRef.current !== myCallId) return;
+
+    if (stopRingbackRef.current) {
+      stopRingbackRef.current();
+      stopRingbackRef.current = null;
+    }
+
+    const activeOverride = geoOverrideRef.current;
+    const allowedInSerra =
+      activeOverride === 'serra'
+        ? true
+        : activeOverride === 'moncada'
+        ? false
+        : resolvedLoc.inSerra;
+
+    if (activeOverride === 'real' && !allowedInSerra && resolvedLoc.status !== 'granted') {
+      setCallPhase('idle');
+      setLocationNotice(
+        resolvedLoc.errorMessage ||
+          'Activa el permiso de ubicación para comprobar si estás en Serra y conectar la llamada.'
+      );
       return;
     }
 
-    setMood('mocking');
-    setSubtitle(INITIAL_GREETING);
-    setHistory([{ role: 'model', text: INITIAL_GREETING }]);
-
-    // Use preloaded intro audio ONLY if already finished (0ms!); otherwise stream immediately!
-    if ((settings.ttsProvider || 'gemini') === 'gemini' && preloadedIntroRef.current.audio) {
-      pauseListening();
-      try {
-        await playCachedAudio(preloadedIntroRef.current.audio);
-        return;
-      } finally {
-        scheduleResumeMic();
-      }
+    if (!allowedInSerra) {
+      // Outside Serra (e.g. Moncada): play classic switchboard tone + basic voicemail voice
+      playVoicemailTone(audioCtxRef.current);
+      setCallPhase('voicemail');
+      setTimeout(() => {
+        if (callSessionRef.current === myCallId) {
+          playVoicemail();
+        }
+      }, 430);
+      return;
     }
 
-    await speakSafely(INITIAL_GREETING, settings);
-  };
+    // Inside Serra (or Héctor bypass): pick up phone and launch the real Grinch app!
+    playPhonePickupClick(audioCtxRef.current);
+    await launchGrinchGame({ resumeIfSaved: false });
+  }, [
+    stopCallAudio,
+    ensureAudioContext,
+    preloadInitialGreeting,
+    refreshLocation,
+    audioCtxRef,
+    playVoicemail,
+    launchGrinchGame,
+  ]);
+
+  const handleResumeSaved = useCallback(async () => {
+    stopCallAudio();
+    await ensureAudioContext();
+    await launchGrinchGame({ resumeIfSaved: true });
+  }, [stopCallAudio, ensureAudioContext, launchGrinchGame]);
 
   const handleSecretTap = () => {
     const now = Date.now();
@@ -361,8 +657,22 @@ export default function App() {
     await speakSafely(line, settings);
   }, [unlockedCount, stopSpeaking, disableMic, showUnlockBanner, speakSafely, settings]);
 
+  const handleBackToPhone = () => {
+    turnGenRef.current += 1;
+    callSessionRef.current += 1;
+    stopCallAudio();
+    stopSpeaking();
+    disableMic();
+    isBusyRef.current = false;
+    setIsThinking(false);
+    setCallPhase('idle');
+    setStarted(false);
+  };
+
   const handleReset = () => {
     turnGenRef.current += 1;
+    callSessionRef.current += 1;
+    stopCallAudio();
     stopSpeaking();
     disableMic();
     clearProgress();
@@ -374,11 +684,11 @@ export default function App() {
     setUnlockedHintGift(0);
     setAttemptsOnCurrent(0);
     setErrorMsg('');
-    setHistory([{ role: 'model', text: INITIAL_GREETING }]);
-    setSubtitle(INITIAL_GREETING);
-    if (started) {
-      speakSafely(INITIAL_GREETING, settings);
-    }
+    setLocationNotice('');
+    setHistory([]);
+    setSubtitle('');
+    setCallPhase('idle');
+    setStarted(false);
   };
 
   const handleReplayLast = () => {
@@ -402,6 +712,7 @@ export default function App() {
       try {
         const ok = await enableMic();
         if (ok) {
+          setMicPermission('granted');
           playMicTick(audioCtxRef.current, true);
         }
       } catch (err) {
@@ -440,7 +751,7 @@ export default function App() {
       <SnowCanvas />
       <ConfettiBurst triggerKey={confettiKey} isGrandFinale={unlockedCount >= 4} />
 
-      {/* Secret triple-tap zone (top-left corner) */}
+      {/* Secret triple-tap zone (top-left corner) — works on both phone and Grinch screens */}
       <button
         type="button"
         className="secret-hotspot"
@@ -449,20 +760,21 @@ export default function App() {
       />
 
       {!started ? (
-        <main className="welcome-screen">
-          <div className="welcome-portrait">
-            <GrinchCartoon mood="mocking" />
-          </div>
-          <h1 className="welcome-title">El Grinch</h1>
-          <p className="welcome-subtitle">
-            Sari, tus cuatro regalos de Reyes están secuestrados.
-            ¿Serás capaz de convencerle para abrirlos?
-          </p>
-
-          <button type="button" className="wake-btn" onClick={handleWakeUp}>
-            {hasSavedProgress ? `Continuar (${unlockedCount}/4)` : 'Empezar'}
-          </button>
-        </main>
+        <DispatcherPhoneScreen
+          callPhase={callPhase}
+          locationState={locationState}
+          micPermission={micPermission}
+          geoOverride={geoOverride}
+          hasSavedProgress={hasSavedProgress}
+          unlockedCount={unlockedCount}
+          isVoicemailSpeaking={isVoicemailSpeaking}
+          locationNotice={locationNotice}
+          onCall={handleCallDispatcher}
+          onHangUp={handleHangUp}
+          onReplayVoicemail={playVoicemail}
+          onRetryLocation={() => refreshLocation({ forceFresh: true })}
+          onResumeSaved={handleResumeSaved}
+        />
       ) : (
         <main className="game-layout">
           <section className="stage-column">
@@ -561,9 +873,15 @@ export default function App() {
 
       {showEmergency && (
         <EmergencyPanel
+          started={started}
           unlockedCount={unlockedCount}
+          locationState={locationState}
+          geoOverride={geoOverride}
+          onChangeGeoOverride={setGeoOverride}
+          onRefreshLocation={() => refreshLocation({ forceFresh: true })}
           onForceUnlock={handleForceUnlock}
           onReplayLast={handleReplayLast}
+          onBackToPhone={handleBackToPhone}
           onOpenConfig={() => setShowConfig(true)}
           onReset={handleReset}
           onClose={() => setShowEmergency(false)}

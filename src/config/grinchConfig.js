@@ -59,8 +59,24 @@ export const FORBIDDEN_SPOILER_PATTERNS = [
   /\bbachata\b/i,
 ];
 
+export const DELIVERY_PHONE_DISPLAY = '+34 666 006 001';
+export const DELIVERY_AGENT_NAME = 'Repartidor Autónomo #666';
+
+// Geofence centered on Urbanización Els Castellets / Serra (Valencia).
+// 5.5 km easily covers Els Castellets and all of Serra (~0.5–2 km),
+// while cleanly excluding Moncada (~15 km south) and Valencia (~24 km south).
+export const SERRA_GEOFENCE = {
+  label: 'Serra (Els Castellets)',
+  lat: 39.6805,
+  lng: -0.4265,
+  radiusKm: 5.5,
+};
+
+export const VOICEMAIL_OUTSIDE_SERRA_TEXT =
+  'La línea directa con tu repartidor mágico solo está operativa en Serra. Por favor, vuelve a intentarlo cuando llegues a casa.';
+
 export const INITIAL_GREETING =
-  '¡Ajá! Pero mira quién viene a arruinarme el día... Sari. Los pesadísimos de Melchor, Gaspar y Baltasar me han dejado tus cuatro regalos y pienso llevármelos derechitos a mi cueva. Activa el micro y defiéndete si te atreves por el paquete número uno.';
+  '¿Sí? ¿Quién osa molestarme?... ¡Ajá! Pero mira quién llama para arruinarme el día... Sari. Los pesadísimos de Melchor, Gaspar y Baltasar me han encasquetado tus cuatro regalos y pienso llevármelos derechitos a mi cueva. Ahora que me tienes al teléfono, defiéndete si te atreves por el paquete número uno.';
 
 export function buildSystemPrompt(nextGiftNumber) {
   const isToughGift = nextGiftNumber === 2 || nextGiftNumber === 3;
